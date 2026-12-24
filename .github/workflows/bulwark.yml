@@ -10,6 +10,10 @@ on:
         type: choice
         options: [triage, fix]
         default: triage
+      url:
+        description: 'Optional: scan this website URL for leaked secrets and dangerous client-side sinks'
+        type: string
+        default: ''
 
 concurrency:
   group: bulwark
@@ -77,3 +81,29 @@ jobs:
         run: |
           echo "Security scan found findings at or above the configured threshold." >&2
           exit 1
+
+  web:
+    # Manual, on-demand: scan a live website's client-side code when a URL is given.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.url != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Scan the website
+        # The URL is passed through the environment, never interpolated into the
+        # shell command, so an untrusted input can't inject shell.
+        env:
+          TARGET_URL: ${{ github.event.inputs.url }}
+        run: node src/run.mjs web "$TARGET_URL" --sarif web-scan.sarif --fail-on high
+      - name: Upload website scan SARIF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bulwark-web-scan
+          path: web-scan.sarif
+          if-no-files-found: ignore

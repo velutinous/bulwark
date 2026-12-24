@@ -36,7 +36,7 @@ test('initialize, tools/list, ping, notifications and unknown methods', async ()
   assert.equal(init.result.protocolVersion, '2025-03-26');
   assert.equal(init.result.serverInfo.name, 'bulwark');
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['check_patch', 'verify_reproduction', 'scan_repo', 'rank_files', 'triage_issue']);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['check_patch', 'verify_reproduction', 'scan_repo', 'scan_website', 'rank_files', 'triage_issue']);
   assert.deepEqual((await handle({ jsonrpc: '2.0', id: 3, method: 'ping' })).result, {});
   assert.equal(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
   assert.equal((await handle({ jsonrpc: '2.0', id: 4, method: 'nope' })).error.code, -32601);
@@ -84,6 +84,27 @@ test('rank_files and triage_issue answer from the checkout', async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+test('scan_website scans a live site through an injected fetch, masking secrets', async () => {
+  const T = (...p) => p.join('');
+  const page = `<html><head><script src="https://x.test/app.js"></script>`
+    + `<script>const k="${T('AKIA', 'IOSFODNN7EXAMPLE')}";</script></head></html>`;
+  const app = `${T('eval', '(location.hash)')};`;
+  const fetchImpl = async (url) => {
+    if (url === 'https://x.test/app.js') return { ok: true, status: 200, text: async () => app };
+    if (url === 'https://x.test/') return { ok: true, status: 200, text: async () => page };
+    return { ok: false, status: 404 };
+  };
+  const handle = createServer({ repoDir: '/unused', testCommand: 'node --test', fetchImpl });
+  const { data } = await call(handle, 'scan_website', { url: 'x.test' });
+  assert.equal(data.url, 'https://x.test/');
+  assert.ok(data.findings.some((f) => f.rule === 'secret/aws-access-key' && /inline script/.test(f.resource)));
+  assert.ok(data.findings.some((f) => f.rule === 'js/eval-with-non-literal' && f.resource === 'https://x.test/app.js'));
+  assert.ok(!JSON.stringify(data).includes(T('AKIA', 'IOSFODNN7EXAMPLE')));
+
+  const bad = await call(handle, 'scan_website', { url: 'nope' }, 2);
+  assert.equal(bad.res.result.isError, true);
+});
+
 test('speaks newline-delimited JSON-RPC over real stdio', async () => {
   const server = fileURLToPath(new URL('../src/mcp.mjs', import.meta.url));
   const child = spawn(process.execPath, [server, '--repo-dir', tmpdir()], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -97,5 +118,5 @@ test('speaks newline-delimited JSON-RPC over real stdio', async () => {
   const lines = out.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines[0].result.protocolVersion, '2025-06-18');
   assert.equal(lines[1].error.code, -32700);
-  assert.equal(lines[2].result.tools.length, 5);
+  assert.equal(lines[2].result.tools.length, 6);
 });

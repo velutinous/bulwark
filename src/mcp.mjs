@@ -15,6 +15,7 @@ import { heuristicCategory } from './triage.mjs';
 import { rankFiles } from './context.mjs';
 import { Workspace, ToolError } from './agent/workspace.mjs';
 import { scanRepo, countBySeverity } from './scan/scanner.mjs';
+import { scanWebsite, WEB_LIMITS } from './scan/webscan.mjs';
 
 const run = promisify(execFile);
 const DEFAULT_FORBIDDEN = ['.github/', '.env', 'secrets/', 'credentials'];
@@ -41,6 +42,15 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'scan_website',
+    description: "Fetch a live website's page and scripts and scan the client-side code for leaked secrets and dangerous sinks (eval, Function, disabled TLS). Secrets are masked. Reads over the network; changes nothing. Only scan sites you are authorized to test.",
+    inputSchema: {
+      type: 'object',
+      properties: { url: { type: 'string', description: 'website URL (http/https)' }, max_scripts: { type: 'number', description: 'cap on linked scripts to fetch' } },
+      required: ['url'],
+    },
+  },
+  {
     name: 'rank_files',
     description: 'Given an issue title and body, return the tracked files most likely to be involved.',
     inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title'] },
@@ -57,7 +67,7 @@ const text = (value, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 
-export function createServer({ repoDir, testCommand, forbiddenPaths = DEFAULT_FORBIDDEN, exec = run }) {
+export function createServer({ repoDir, testCommand, forbiddenPaths = DEFAULT_FORBIDDEN, exec = run, fetchImpl = globalThis.fetch }) {
   let busy = Promise.resolve(); // checkout-mutating tools run one at a time
 
   const handlers = {
@@ -97,6 +107,24 @@ export function createServer({ repoDir, testCommand, forbiddenPaths = DEFAULT_FO
         counts: countBySeverity(result.findings),
         findings: result.findings.map((f) => ({ rule: f.ruleId, severity: f.severity, cwe: f.cwe, file: f.file, line: f.line, evidence: f.snippet, fingerprint: f.fingerprint })),
       });
+    },
+
+    async scan_website({ url, max_scripts }) {
+      try {
+        const limits = max_scripts ? { ...WEB_LIMITS, maxScripts: Number(max_scripts) } : WEB_LIMITS;
+        const result = await scanWebsite({ url, fetchImpl, limits });
+        return text({
+          url: result.url,
+          inline_scripts: result.inlineScripts,
+          scripts_scanned: result.scriptsScanned,
+          scripts_found: result.scriptsFound,
+          truncated: result.truncated,
+          counts: countBySeverity(result.findings),
+          findings: result.findings.map((f) => ({ rule: f.ruleId, severity: f.severity, cwe: f.cwe, resource: f.file, line: f.line, evidence: f.snippet, fingerprint: f.fingerprint })),
+        });
+      } catch (err) {
+        return text({ error: err.message }, true);
+      }
     },
 
     async rank_files({ title, body }) {

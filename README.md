@@ -60,6 +60,7 @@ Each finding names its resource (`… · inline script #2`, or the script URL) a
 | --- | --- |
 | `check_patch` | Is this diff safe and green? Refuses forbidden paths, applies it, runs the tests, restores the checkout. |
 | `scan_repo` | Run the static security scan over the checkout. Returns findings (file, line, rule, severity, masked evidence). |
+| `scan_website` | Scan a live website's client-side code (page + scripts) for leaked secrets and dangerous sinks. Over the network; masks secrets. |
 | `verify_reproduction` | Does this test really reproduce the bug? The named test must be among the failures. |
 | `rank_files` | Which files are most likely involved in this issue? |
 | `triage_issue` | Is this a bug, feature, question, or does it need more info? |
@@ -98,7 +99,7 @@ The server needs no API key and no GitHub token. It never pushes or opens PRs. `
 ## Commands
 
 ```sh
-npm test                                 # 86 tests, no network; agent, scan and MCP tests use real git repos
+npm test                                 # 87 tests, no network; agent, scan and MCP tests use real git repos
 node src/run.mjs scan                     # static security scan; writes SARIF, exits non-zero on the gate
 node src/run.mjs web <url>               # scan a live website's client-side code (secrets, dangerous sinks)
 node src/mcp.mjs --repo-dir . --test-command "npm test"   # MCP server over stdio
