@@ -104,6 +104,11 @@
       <button id="webScanBtn">Scan</button>
       <span class="loc" id="webStatus"></span>
     </div>
+    <div id="webCli" style="display:none; align-items:center; gap:8px; padding:4px 2px; flex-wrap:wrap;">
+      <span class="loc" style="color:var(--muted)">Prefer no relay? Same scan from the CLI:</span>
+      <code id="webCliText" style="background:#0d1117; border:1px solid var(--border); border-radius:6px; padding:3px 8px; font:12px ui-monospace,monospace;">bulwark web &lt;url&gt;</code>
+      <button id="webCliCopy" type="button" style="font-size:12px; padding:3px 8px;">Copy</button>
+    </div>
     <div id="webNote" style="display:none; padding: 6px 2px; color: var(--muted); font-size: 12px; line-height: 1.5;">
       Browsers can't fetch other sites directly, so this goes through a public CORS relay — best-effort, and the URL passes through a third party.
       It reads the page's HTML and scripts for leaked secrets and dangerous sinks (eval, Function, disabled TLS). Only scan sites you own or are authorized to test.
@@ -245,7 +250,9 @@ function setMode(mode) {
   $('code').style.display = mode === 'paste' ? '' : 'none';
   $('repoBar').style.display = mode === 'repo' ? '' : 'none';
   $('webBar').style.display = mode === 'web' ? '' : 'none';
+  $('webCli').style.display = mode === 'web' ? 'flex' : 'none';
   $('webNote').style.display = mode === 'web' ? '' : 'none';
+  if (mode === 'web') updateWebCli();
   if (mode === 'paste') { renderPaste(); return; }
   $('meta').textContent = '';
   $('counts').innerHTML = '';
@@ -314,6 +321,24 @@ async function scanSite() {
 }
 $('webScanBtn').addEventListener('click', scanSite);
 $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') scanSite(); });
+
+// Show the equivalent CLI command for the current URL, so people can run the
+// same scan without the relay.
+function cliCommand() {
+  const raw = $('url').value.trim();
+  let u;
+  try { u = normalizeUrl(raw); } catch { u = raw || '<url>'; }
+  return `bulwark web ${u} --fail-on high`;
+}
+function updateWebCli() { $('webCliText').textContent = cliCommand(); }
+$('url').addEventListener('input', updateWebCli);
+$('webCliCopy').addEventListener('click', async () => {
+  const cmd = cliCommand();
+  try { await navigator.clipboard.writeText(cmd); } catch { /* clipboard blocked */ }
+  const btn = $('webCliCopy');
+  btn.textContent = 'Copied';
+  setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+});
 </script>
 </body>
 </html>
