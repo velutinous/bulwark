@@ -51,3 +51,29 @@ jobs:
           name: steward-ledger
           path: state/ledger.jsonl
           if-no-files-found: ignore
+
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Static security scan
+        id: scan
+        run: node src/run.mjs scan --config steward.config.json --sarif steward-scan.sarif
+        continue-on-error: true
+      - name: Upload SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: steward-scan.sarif
+      - name: Fail the job if the scan gate tripped
+        if: steps.scan.outcome == 'failure'
+        run: |
+          echo "Security scan found findings at or above the configured threshold." >&2
+          exit 1

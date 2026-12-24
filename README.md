@@ -1,6 +1,8 @@
 # repo-steward
 
-An autonomous maintainer assistant for allowlisted repositories. It triages issues, writes and tests fixes, gets an independent review, and opens **draft** PRs for a human to merge. It has no dependencies beyond Node 22.
+An autonomous maintainer and **defensive security** assistant for allowlisted repositories. It scans your own source for vulnerabilities with evidence, triages issues, writes and tests fixes, gets an independent review, and opens **draft** PRs for a human to merge. It has no dependencies beyond Node 22.
+
+Think of it as the defensive mirror of an autonomous pentest tool: instead of attacking a live target, it inspects the code you own, anchors every finding to the exact line that proves it, and routes fixable bugs through a test-gated repair agent. Nothing is ever merged automatically.
 
 ## Pipeline
 
@@ -26,6 +28,20 @@ Agent tool safety: every path is resolved inside the checkout, `..`, absolute pa
 
 Stage one, **triage**, separately labels new issues and posts a reproduction-oriented comment.
 
+## Security scanning
+
+`node src/run.mjs scan` runs a high-precision static scan over the tracked files and writes a SARIF report. It needs no token and no model: it only reads the code.
+
+- **Rules are tuned for precision, not volume.** A literal `eval('1+1')`, a parameterised query, or a `password = "changeme"` placeholder does not fire. Covered: command injection (CWE-78), SQL injection (CWE-89), `eval`/`Function` dynamic code (CWE-95), weak hashes (CWE-327), disabled TLS verification (CWE-295), DOM-XSS sinks (CWE-79), and hard-coded credentials and keys (CWE-798: AWS, GitHub, Slack, private keys, generic secrets).
+- **Evidence, with secrets masked.** Every finding carries `file:line`, the matching line, and a CWE. Secret values are masked (`AKI***XE`) in the report, the SARIF and the MCP output, so scanning never re-leaks the secret.
+- **GitHub code scanning.** The `scan` workflow job uploads the SARIF with `github/codeql-action/upload-sarif`, so findings appear inline on the code and on PRs.
+- **Baseline and suppression.** Add a finding's fingerprint to `.steward-scanignore` to accept it, or put `steward-ignore` (or `nosec`) on the line.
+- **CI gate.** The scan exits non-zero when a finding at or above `scanFailOn` (default `high`) is present. Set it to `off` to report without failing, or override per run with `--fail-on`.
+
+```sh
+node src/run.mjs scan --sarif steward-scan.sarif --fail-on critical
+```
+
 ## Use it from any MCP client
 
 `src/mcp.mjs` is a dependency-free MCP server (stdio). It gives any MCP client, such as Claude Code, Claude Desktop or your own agent, the steward's verification gates for one local checkout:
@@ -33,6 +49,7 @@ Stage one, **triage**, separately labels new issues and posts a reproduction-ori
 | Tool | What it answers |
 | --- | --- |
 | `check_patch` | Is this diff safe and green? Refuses forbidden paths, applies it, runs the tests, restores the checkout. |
+| `scan_repo` | Run the static security scan over the checkout. Returns findings (file, line, rule, severity, masked evidence). |
 | `verify_reproduction` | Does this test really reproduce the bug? The named test must be among the failures. |
 | `rank_files` | Which files are most likely involved in this issue? |
 | `triage_issue` | Is this a bug, feature, question, or does it need more info? |
@@ -71,7 +88,8 @@ The server needs no API key and no GitHub token. It never pushes or opens PRs. `
 ## Commands
 
 ```sh
-npm test                                 # 53 tests, no network; agent and MCP tests use real git repos
+npm test                                 # 64 tests, no network; agent, scan and MCP tests use real git repos
+node src/run.mjs scan                     # static security scan; writes SARIF, exits non-zero on the gate
 node src/mcp.mjs --repo-dir . --test-command "npm test"   # MCP server over stdio
 node src/run.mjs triage                  # classify and comment on new issues
 node src/run.mjs fix                     # repair labelled bugs, open draft PRs

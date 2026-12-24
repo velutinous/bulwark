@@ -14,6 +14,7 @@ import { applyAndTest, restore } from './propose.mjs';
 import { heuristicCategory } from './triage.mjs';
 import { rankFiles } from './context.mjs';
 import { Workspace, ToolError } from './agent/workspace.mjs';
+import { scanRepo, countBySeverity } from './scan/scanner.mjs';
 
 const run = promisify(execFile);
 const DEFAULT_FORBIDDEN = ['.github/', '.env', 'secrets/', 'credentials'];
@@ -33,6 +34,11 @@ const TOOLS = [
       properties: { test_file: { type: 'string' }, test_name: { type: 'string' } },
       required: ['test_file', 'test_name'],
     },
+  },
+  {
+    name: 'scan_repo',
+    description: 'Run the static security scan over the checkout and return findings (file, line, rule, severity, evidence). Secrets are masked. Read-only; changes nothing.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'rank_files',
@@ -82,6 +88,15 @@ export function createServer({ repoDir, testCommand, forbiddenPaths = DEFAULT_FO
         if (!(err instanceof ToolError)) throw err;
         return text({ reproduced: false, reason: err.message, output: ws.lastTestOutput.slice(-1500) });
       }
+    },
+
+    async scan_repo() {
+      const result = await scanRepo({ repoDir, forbiddenPaths, exec });
+      return text({
+        files_scanned: result.filesScanned,
+        counts: countBySeverity(result.findings),
+        findings: result.findings.map((f) => ({ rule: f.ruleId, severity: f.severity, cwe: f.cwe, file: f.file, line: f.line, evidence: f.snippet, fingerprint: f.fingerprint })),
+      });
     },
 
     async rank_files({ title, body }) {

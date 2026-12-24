@@ -20,6 +20,12 @@ export async function loadConfig(path) {
       throw new Error('each target needs owner, repo and testCommand');
     }
   }
+  if (config.scanExclude !== undefined && !Array.isArray(config.scanExclude)) {
+    throw new Error('config.scanExclude must be an array');
+  }
+  if (config.scanFailOn !== undefined && !['critical', 'high', 'medium', 'low', 'off'].includes(config.scanFailOn)) {
+    throw new Error('config.scanFailOn must be one of critical, high, medium, low, off');
+  }
   return config;
 }
 

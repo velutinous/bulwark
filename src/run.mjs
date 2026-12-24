@@ -18,8 +18,11 @@ import { attemptFix } from './fix.mjs';
 import { rankFiles, readContext } from './context.mjs';
 import { Ledger } from './ledger.mjs';
 import { cloneTarget, listTrackedFiles, branchName, commitAndPush } from './git.mjs';
-import { renderSummary, renderPrBody } from './report.mjs';
+import { renderSummary, renderPrBody, renderScanReport } from './report.mjs';
 import { isPaused, budgeted, BudgetExceeded, withinDailyBudget } from './policy.mjs';
+import { scanRepo, meetsGate } from './scan/scanner.mjs';
+import { toSarif } from './scan/sarif.mjs';
+import { writeFile } from 'node:fs/promises';
 
 const log = (event, data = {}) => console.log(JSON.stringify({ at: new Date().toISOString(), event, ...data }));
 
@@ -219,19 +222,40 @@ async function propose(config, gh, flags) {
   log('propose.opened', { target: flags.target, url: pr.html_url });
 }
 
+// Static security scan of a local checkout. No GitHub token or model needed.
+async function scan(config, flags, env) {
+  const repoDir = flags['repo-dir'] ?? process.cwd();
+  const result = await scanRepo({ repoDir, exclude: config.scanExclude ?? [] });
+  for (const f of result.findings) {
+    log('scan.finding', { rule: f.ruleId, severity: f.severity, file: f.file, line: f.line });
+  }
+  const report = renderScanReport(result);
+  if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, report);
+  const sarifPath = flags.sarif ?? 'steward-scan.sarif';
+  await writeFile(sarifPath, JSON.stringify(toSarif(result.findings), null, 2));
+  log('scan.done', { files: result.filesScanned, findings: result.findings.length, suppressed: result.suppressed, sarif: sarifPath });
+
+  const gate = flags['fail-on'] ?? config.scanFailOn ?? 'high';
+  if (gate !== 'off' && meetsGate(result.findings, gate)) {
+    log('scan.gate_failed', { threshold: gate });
+    process.exitCode = 2;
+  }
+}
+
 async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   const config = await loadConfig(flags.config ?? 'steward.config.json');
-  const gh = new GitHub({ token: process.env.GITHUB_TOKEN });
+  const gh = () => new GitHub({ token: process.env.GITHUB_TOKEN });
+  if (command === 'scan') return scan(config, flags, process.env);
   if (command === 'triage') {
     if (isPaused(config, process.env)) return log('run.paused', {});
-    return triage(config, gh, process.env);
+    return triage(config, gh(), process.env);
   }
   if (command === 'fix') {
     const ledger = await new Ledger(config.ledgerPath).load();
-    return fix(config, gh, process.env, ledger);
+    return fix(config, gh(), process.env, ledger);
   }
-  if (command === 'propose') return propose(config, gh, flags);
+  if (command === 'propose') return propose(config, gh(), flags);
   throw new Error(`unknown command: ${command ?? '(none)'}`);
 }
 

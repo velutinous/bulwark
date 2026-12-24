@@ -1,3 +1,4 @@
 .steward-work/
 .steward-proposal.diff
+steward-scan.sarif
 node_modules/

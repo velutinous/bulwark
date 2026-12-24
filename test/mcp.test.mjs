@@ -36,7 +36,7 @@ test('initialize, tools/list, ping, notifications and unknown methods', async ()
   assert.equal(init.result.protocolVersion, '2025-03-26');
   assert.equal(init.result.serverInfo.name, 'repo-steward');
   const list = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['check_patch', 'verify_reproduction', 'rank_files', 'triage_issue']);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['check_patch', 'verify_reproduction', 'scan_repo', 'rank_files', 'triage_issue']);
   assert.deepEqual((await handle({ jsonrpc: '2.0', id: 3, method: 'ping' })).result, {});
   assert.equal(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
   assert.equal((await handle({ jsonrpc: '2.0', id: 4, method: 'nope' })).error.code, -32601);
@@ -97,5 +97,5 @@ test('speaks newline-delimited JSON-RPC over real stdio', async () => {
   const lines = out.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines[0].result.protocolVersion, '2025-06-18');
   assert.equal(lines[1].error.code, -32700);
-  assert.equal(lines[2].result.tools.length, 4);
+  assert.equal(lines[2].result.tools.length, 5);
 });

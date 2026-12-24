@@ -13,6 +13,8 @@
   "ledgerPath": "state/ledger.jsonl",
   "authorName": "repo-steward",
   "authorEmail": "repo-steward@users.noreply.github.com",
+  "scanFailOn": "high",
+  "scanExclude": [],
   "forbiddenPaths": [".github/", ".env", "secrets/", "credentials"],
   "targets": [
     {

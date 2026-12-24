@@ -1,3 +1,26 @@
+// Renders a security-scan report for humans (job summary, PR comment or console).
+export function renderScanReport({ findings, filesScanned, suppressed, rulesCount }) {
+  const order = ['critical', 'high', 'medium', 'low'];
+  const counts = findings.reduce((a, f) => ({ ...a, [f.severity]: (a[f.severity] ?? 0) + 1 }), {});
+  const lines = [
+    '# repo-steward security scan',
+    '',
+    `Scanned ${filesScanned} files with ${rulesCount} rules.`,
+    `Findings: ${findings.length}${suppressed ? ` (${suppressed} suppressed by baseline)` : ''} — ${order.map((s) => `${counts[s] ?? 0} ${s}`).join(', ')}.`,
+  ];
+  if (findings.length === 0) {
+    lines.push('', 'No findings. ✅');
+    return lines.join('\n') + '\n';
+  }
+  lines.push('', '| Severity | Rule | Location | Evidence |', '| --- | --- | --- | --- |');
+  for (const f of findings) {
+    const ev = f.snippet.replace(/\|/g, '\\|').slice(0, 120);
+    lines.push(`| ${f.severity} | \`${f.ruleId}\`${f.cwe ? ` (${f.cwe})` : ''} | \`${f.file}:${f.line}\` | \`${ev}\` |`);
+  }
+  lines.push('', 'Each finding is anchored to the line that proves it. Suppress an accepted finding by adding its fingerprint to `.steward-scanignore`, or add `steward-ignore` to the line.');
+  return lines.join('\n') + '\n';
+}
+
 // Renders a run summary for the GitHub Actions job summary page.
 export function renderSummary({ startedAt, dryRun, results, modelCalls, maxModelCalls }) {
   const counts = results.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
