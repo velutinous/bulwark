@@ -1,0 +1,15 @@
+{
+  "name": "repo-steward",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Triages issues and proposes gated, test-verified draft PRs across allowlisted repositories.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "triage": "node src/run.mjs triage --config steward.config.json"
+  },
+  "license": "UNLICENSED"
+}

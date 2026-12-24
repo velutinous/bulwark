@@ -1,0 +1,27 @@
+name: steward
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Triage open issues (dry-run unless steward.config.json sets dryRun false)
+        env:
+          GITHUB_TOKEN: ${{ secrets.STEWARD_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          STEWARD_MODEL: ${{ vars.STEWARD_MODEL }}
+        run: node src/run.mjs triage --config steward.config.json

@@ -1,0 +1,13 @@
+{
+  "dryRun": true,
+  "maxIssuesPerRun": 5,
+  "maxPrsPerDay": 2,
+  "forbiddenPaths": [".github/", ".env", "secrets/", "credentials"],
+  "targets": [
+    {
+      "owner": "velutinous",
+      "repo": "velutinous",
+      "testCommand": "node --test"
+    }
+  ]
+}
