@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>repo-steward · security scan demo</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d; --fg: #e6edf3; --muted: #8b949e;
+    --accent: #6b34db; --crit: #f85149; --high: #db6d28; --med: #d29922; --low: #58a6ff; --ok: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding: 28px 24px 16px; border-bottom: 1px solid var(--border); }
+  h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.01em; }
+  h1 b { color: var(--accent); }
+  .sub { color: var(--muted); max-width: 70ch; }
+  .sub a { color: var(--low); text-decoration: none; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 24px 48px; max-width: 1200px; }
+  @media (max-width: 880px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+  .panel > .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .bar label { color: var(--muted); font-size: 13px; }
+  select, button { background: #0d1117; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font: inherit; font-size: 13px; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--accent); }
+  .samples { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  textarea { width: 100%; min-height: 420px; resize: vertical; border: 0; background: #0d1117; color: #e6edf3;
+    font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 12px; tab-size: 2; outline: none; }
+  .results { padding: 12px; overflow: auto; }
+  .counts { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .chip b { color: var(--fg); }
+  .chip.on.critical { color: #fff; background: rgba(248,81,73,.18); border-color: var(--crit); }
+  .chip.on.high { color: #fff; background: rgba(219,109,40,.18); border-color: var(--high); }
+  .chip.on.medium { color: #fff; background: rgba(210,153,34,.18); border-color: var(--med); }
+  .chip.on.low { color: #fff; background: rgba(88,166,255,.18); border-color: var(--low); }
+  .finding { border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .finding.critical { border-left-color: var(--crit); }
+  .finding.high { border-left-color: var(--high); }
+  .finding.medium { border-left-color: var(--med); }
+  .finding.low { border-left-color: var(--low); }
+  .finding .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sev { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 7px; border-radius: 5px; }
+  .sev.critical { background: var(--crit); color: #fff; }
+  .sev.high { background: var(--high); color: #fff; }
+  .sev.medium { background: var(--med); color: #1a1a1a; }
+  .sev.low { background: var(--low); color: #04131f; }
+  .rule { font: 12px ui-monospace, monospace; color: var(--accent); }
+  .loc { font: 12px ui-monospace, monospace; color: var(--muted); margin-left: auto; }
+  .title { margin: 6px 0 2px; font-weight: 600; }
+  .desc { color: var(--muted); font-size: 13px; }
+  .ev { margin-top: 8px; background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px;
+    font: 12px ui-monospace, monospace; color: #e6edf3; overflow-x: auto; white-space: pre; }
+  .ev mark { background: rgba(107,52,219,.35); color: #fff; border-radius: 3px; padding: 0 1px; }
+  .clean { color: var(--ok); padding: 20px 4px; text-align: center; }
+  .clean .big { font-size: 34px; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 24px 40px; max-width: 1200px; }
+  footer code { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><b>repo-steward</b> · security scan</h1>
+  <p class="sub">The same static scanner that runs in CI, running entirely in your browser — nothing is uploaded.
+  Paste code, pick a filename, and see findings anchored to the line that proves them, with secrets masked.
+  <a href="https://github.com/velutinous/repo-steward">Source &amp; CLI →</a></p>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="bar">
+      <label for="file">Filename</label>
+      <select id="file">
+        <option value="app.js">app.js</option>
+        <option value="component.jsx">component.jsx</option>
+        <option value="server.ts">server.ts</option>
+        <option value="config.yml">config.yml</option>
+        <option value="notes.txt">notes.txt</option>
+      </select>
+      <div class="samples" id="samples"></div>
+    </div>
+    <textarea id="code" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+  </section>
+
+  <section class="panel">
+    <div class="bar"><strong>Findings</strong><span class="loc" id="meta"></span></div>
+    <div class="results">
+      <div class="counts" id="counts"></div>
+      <div id="list"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  High precision by design: a literal <code>eval('1+1')</code>, a parameterised query, or a
+  <code>password = "changeme"</code> placeholder does not fire. Silence a line with
+  <code>steward-ignore</code>. In CI, findings are written as SARIF to the GitHub Security tab.
+</footer>
+
+<script type="module">
+import { scanText, countBySeverity, SEVERITY_ORDER } from './scanner.browser.js';
+
+const S = (...p) => p.join(''); // keep sample tokens out of the page source
+const SAMPLES = {
+  'Mixed (JS)': {
+    file: 'app.js',
+    code: [
+      "import { execSync } from 'node:child_process';",
+      "import { createHash } from 'node:crypto';",
+      '',
+      'export function handler(req, db) {',
+      '  const id = req.params.id;',
+      '  // command built from user input',
+      '  ' + S('execSync', '(`backup ${req.query.target}`)') + ';',
+      '  // query built by concatenation',
+      '  ' + S('db.', 'query', "('SELECT * FROM users WHERE id = ' + id)") + ';',
+      '  // weak hash for a password',
+      '  const h = ' + S('createHash', "('md5')") + '.update(req.body.pw).digest();',
+      '  return h;',
+      '}',
+      '',
+      'const password = "' + S('S3cr3t', 'P@ss99') + '";        // hard-coded credential',
+      'const awsKey = "' + S('AKIA', 'IOSFODNN7EXAMPLE') + '";  // committed key',
+    ].join('\n'),
+  },
+  'Secrets': {
+    file: 'config.yml',
+    code: [
+      'database:',
+      '  password: "' + S('Pr0d', 'uctionDB!') + '"',
+      'github_token: "' + S('ghp_', 'a'.repeat(36)) + '"',
+      'slack: "' + S('xoxb-', '123456789012-abcdefABCDEF') + '"',
+      'tls:',
+      '  ' + S('rejectUnauthorized', ': false'),
+    ].join('\n'),
+  },
+  'DOM XSS (JSX)': {
+    file: 'component.jsx',
+    code: [
+      'export function Note({ html }) {',
+      '  const el = document.getElementById("note");',
+      '  ' + S('el.', 'innerHTML', ' = html') + ';',
+      '  return <div ' + S('dangerouslySetInnerHTML', '={{ __html: html }}') + ' />;',
+      '}',
+    ].join('\n'),
+  },
+  'Clean': {
+    file: 'app.js',
+    code: [
+      "import { execFile } from 'node:child_process';",
+      'export const add = (a, b) => a + b;',
+      "const q = (db, id) => db.query('SELECT * FROM users WHERE id = $1', [id]);",
+      'const safe = (dir) => execFile("backup", [dir]);',
+      'const pw = process.env.DB_PASSWORD;',
+    ].join('\n'),
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+function render() {
+  const file = $('file').value;
+  const findings = scanText(file, $('code').value);
+  const counts = countBySeverity(findings);
+  $('meta').textContent = `${findings.length} finding${findings.length === 1 ? '' : 's'} in ${file}`;
+
+  $('counts').innerHTML = SEVERITY_ORDER.map((s) =>
+    `<span class="chip ${counts[s] ? 'on ' + s : ''}"><b>${counts[s] ?? 0}</b> ${s}</span>`).join('');
+
+  if (findings.length === 0) {
+    $('list').innerHTML = '<div class="clean"><div class="big">✓</div>No findings. Clean under the current rules.</div>';
+    return;
+  }
+  $('list').innerHTML = findings.map((f) => {
+    const col = Math.max(0, f.column - 1);
+    const pre = esc(f.snippet.slice(0, col));
+    const hit = esc(f.snippet.slice(col, col + 14)) || esc(f.snippet.slice(col));
+    const post = esc(f.snippet.slice(col + (hit.length || 0)));
+    return `<div class="finding ${f.severity}">
+      <div class="top">
+        <span class="sev ${f.severity}">${f.severity}</span>
+        <span class="rule">${esc(f.ruleId)}</span>
+        <span class="loc">${esc(f.cwe || '')} · line ${f.line}</span>
+      </div>
+      <div class="title">${esc(f.title)}</div>
+      <div class="desc">${esc(f.description)}</div>
+      <div class="ev">${pre}<mark>${hit}</mark>${post}</div>
+    </div>`;
+  }).join('');
+}
+
+const sampleBar = $('samples');
+Object.keys(SAMPLES).forEach((name, i) => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.onclick = () => { $('file').value = SAMPLES[name].file; $('code').value = SAMPLES[name].code; render(); };
+  sampleBar.appendChild(b);
+  if (i === 0) setTimeout(() => b.click(), 0);
+});
+$('code').addEventListener('input', render);
+$('file').addEventListener('change', render);
+</script>
+</body>
+</html>
