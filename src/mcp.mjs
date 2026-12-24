@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+// MCP server (stdio, JSON-RPC 2.0, no dependencies). It exposes the steward's
+// verification gates for one local checkout, so any MCP client can ask:
+// "is this patch safe and green?" and "does this test really reproduce the bug?".
+// It never pushes, never opens PRs, and always restores the checkout.
+//
+//   node src/mcp.mjs --repo-dir /path/to/checkout --test-command "node --test"
+import { createInterface } from 'node:readline';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { parseDiffPaths, forbiddenHits } from './policy.mjs';
+import { applyAndTest, restore } from './propose.mjs';
+import { heuristicCategory } from './triage.mjs';
+import { rankFiles } from './context.mjs';
+import { Workspace, ToolError } from './agent/workspace.mjs';
+
+const run = promisify(execFile);
+const DEFAULT_FORBIDDEN = ['.github/', '.env', 'secrets/', 'credentials'];
+const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+
+const TOOLS = [
+  {
+    name: 'check_patch',
+    description: 'Gate a unified diff: refuse forbidden paths, apply it to the checkout, run the test command, then restore the checkout. Returns whether the patch is safe and green.',
+    inputSchema: { type: 'object', properties: { diff: { type: 'string', description: 'git-style unified diff' } }, required: ['diff'] },
+  },
+  {
+    name: 'verify_reproduction',
+    description: 'Check that an existing test file really reproduces a bug: the named test must fail on the current code. Does not change any files.',
+    inputSchema: {
+      type: 'object',
+      properties: { test_file: { type: 'string' }, test_name: { type: 'string' } },
+      required: ['test_file', 'test_name'],
+    },
+  },
+  {
+    name: 'rank_files',
+    description: 'Given an issue title and body, return the tracked files most likely to be involved.',
+    inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title'] },
+  },
+  {
+    name: 'triage_issue',
+    description: 'Classify an issue as bug, feature, question or needs-info with a fast heuristic.',
+    inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title'] },
+  },
+];
+
+const text = (value, isError = false) => ({
+  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
+  ...(isError ? { isError: true } : {}),
+});
+
+export function createServer({ repoDir, testCommand, forbiddenPaths = DEFAULT_FORBIDDEN, exec = run }) {
+  let busy = Promise.resolve(); // checkout-mutating tools run one at a time
+
+  const handlers = {
+    async check_patch({ diff }) {
+      if (typeof diff !== 'string' || !diff.includes('diff --git')) return text('diff must be a git-style unified diff', true);
+      const paths = parseDiffPaths(diff);
+      const hits = forbiddenHits(paths, forbiddenPaths);
+      if (hits.length) return text({ verdict: 'refused', reason: 'touches forbidden paths', paths: hits });
+      // Restoring uses git checkout and git clean, so never run on uncommitted work.
+      const { stdout: dirty } = await exec('git', ['status', '--porcelain'], { cwd: repoDir });
+      if (dirty.trim()) return text({ verdict: 'refused', reason: 'the checkout has uncommitted changes; commit or stash them first' });
+      const result = await applyAndTest({ repoDir, diff, testCommand, exec });
+      if (result.ok) await restore(repoDir, exec);
+      return text({
+        verdict: result.ok ? 'green' : result.stage === 'apply' ? 'does_not_apply' : 'tests_failed',
+        files: paths,
+        output: result.output.slice(-2000),
+        checkout: 'restored',
+      });
+    },
+
+    async verify_reproduction({ test_file, test_name }) {
+      const ws = new Workspace({ repoDir, forbiddenPaths, testCommand, exec });
+      try {
+        await ws.reproduce({ test_file, test_name });
+        return text({ reproduced: true, test_file: ws.reproduction.file, test_name, output: ws.lastTestOutput.slice(-1500) });
+      } catch (err) {
+        if (!(err instanceof ToolError)) throw err;
+        return text({ reproduced: false, reason: err.message, output: ws.lastTestOutput.slice(-1500) });
+      }
+    },
+
+    async rank_files({ title, body }) {
+      const { stdout } = await exec('git', ['ls-files'], { cwd: repoDir });
+      const files = stdout.split('\n').filter(Boolean);
+      return text({ files: rankFiles(files, { title, body }, forbiddenPaths).slice(0, 15) });
+    },
+
+    async triage_issue({ title, body }) {
+      return text({ category: heuristicCategory({ title, body }) });
+    },
+  };
+
+  // Handles one JSON-RPC message. Returns a response object, or null for notifications.
+  return async function handle(msg) {
+    const reply = (result) => ({ jsonrpc: '2.0', id: msg.id, result });
+    const fail = (code, message) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
+    if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fail(-32600, 'invalid request');
+    if (msg.id === undefined) return null; // notification
+
+    switch (msg.method) {
+      case 'initialize': {
+        const asked = msg.params?.protocolVersion;
+        return reply({
+          protocolVersion: SUPPORTED_PROTOCOLS.includes(asked) ? asked : SUPPORTED_PROTOCOLS[0],
+          capabilities: { tools: {} },
+          serverInfo: { name: 'repo-steward', version: '0.3.0' },
+        });
+      }
+      case 'ping':
+        return reply({});
+      case 'tools/list':
+        return reply({ tools: TOOLS });
+      case 'tools/call': {
+        const handler = handlers[msg.params?.name];
+        if (!handler) return fail(-32602, `unknown tool: ${msg.params?.name}`);
+        const job = busy.then(() => handler(msg.params.arguments ?? {}));
+        busy = job.catch(() => {});
+        try {
+          return reply(await job);
+        } catch (err) {
+          return reply(text(`tool failed: ${err.message}`, true));
+        }
+      }
+      default:
+        return fail(-32601, `method not found: ${msg.method}`);
+    }
+  };
+}
+
+function parseFlags(argv) {
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 2) flags[argv[i].replace(/^--/, '')] = argv[i + 1];
+  return flags;
+}
+
+async function main() {
+  const flags = parseFlags(process.argv.slice(2));
+  const repoDir = flags['repo-dir'] ?? process.cwd();
+  const testCommand = flags['test-command'] ?? 'node --test';
+  const handle = createServer({ repoDir, testCommand });
+  const lines = createInterface({ input: process.stdin });
+  for await (const line of lines) {
+    if (!line.trim()) continue;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } })}\n`);
+      continue;
+    }
+    const response = await handle(msg);
+    if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main();

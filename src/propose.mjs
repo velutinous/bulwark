@@ -24,7 +24,10 @@ export async function applyAndTest({ repoDir, diff, testCommand, exec = run, tim
 
   const [cmd, ...args] = testCommand.split(' ');
   try {
-    const { stdout, stderr } = await exec(cmd, args, { cwd: repoDir, timeout: timeoutMs });
+    // A target's `node --test` must not think it is a child of another test run.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const { stdout, stderr } = await exec(cmd, args, { cwd: repoDir, timeout: timeoutMs, env });
     return { ok: true, stage: 'test', output: `${stdout}${stderr}`.slice(-4000) };
   } catch (err) {
     await restore(repoDir, exec);

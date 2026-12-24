@@ -19,7 +19,7 @@ export function renderSummary({ startedAt, dryRun, results, modelCalls, maxModel
   return lines.join('\n') + '\n';
 }
 
-export function renderPrBody({ issue, rationale, review, attempts, testOutput, files }) {
+export function renderPrBody({ issue, rationale, review, attempts, testOutput, files, reproduction }) {
   return [
     `Closes #${issue.number}`,
     '',
@@ -27,6 +27,9 @@ export function renderPrBody({ issue, rationale, review, attempts, testOutput, f
     '',
     `**Why:** ${rationale || 'see diff'}`,
     '',
+    reproduction
+      ? `**Reproduced first:** the new test "${reproduction.name}" in \`${reproduction.file}\` failed before the fix and passes after it.`
+      : '**Reproduced first:** no (one-shot mode).',
     `**Files:** ${files.map((f) => `\`${f}\``).join(', ')}`,
     `**Attempts:** ${attempts}`,
     `**Independent review:** ${review.verdict}. ${review.notes}`,

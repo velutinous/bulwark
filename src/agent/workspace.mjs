@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, writeFile, access } from 'node:fs/promises';
 import { resolve, relative, isAbsolute } from 'node:path';
+import { createHash } from 'node:crypto';
 import { forbiddenHits, parseDiffPaths } from '../policy.mjs';
 
 const run = promisify(execFile);
@@ -47,6 +48,15 @@ export const TOOL_DEFS = [
     },
   },
   {
+    name: 'reproduce',
+    description: 'Lock in a regression test that reproduces the bug. The test file must already exist and the test must FAIL now, with its name in the test output. Call this before editing source code. The test file cannot change after this.',
+    input_schema: {
+      type: 'object',
+      properties: { test_file: { type: 'string' }, test_name: { type: 'string' } },
+      required: ['test_file', 'test_name'],
+    },
+  },
+  {
     name: 'run_tests',
     description: 'Run the repository test command on the current edits and return pass/fail with the output tail.',
     input_schema: { type: 'object', properties: {} },
@@ -65,6 +75,10 @@ export const TOOL_DEFS = [
 
 export class ToolError extends Error {}
 
+// How common runners mark a failing test on the line that names it
+// (TAP "not ok", node/vitest "✖", jest "✕", pytest "FAILED", mocha "1) name").
+const FAILURE_MARK = /(^|\s)(not ok|✖|✗|✕|×|FAIL(ED)?|failed|\d+\))(\s|:|$)/;
+
 export class Workspace {
   constructor({ repoDir, forbiddenPaths, testCommand, exec = run }) {
     this.repoDir = repoDir;
@@ -75,6 +89,45 @@ export class Workspace {
     this.lastTestOutput = '';
     this.testRuns = 0;
     this.edits = 0;
+    this.reproduction = null; // { file, name, hash } once the bug is locked in by a failing test
+  }
+
+  static isTestPath(p) {
+    return /(^|\/)(test|tests|__tests__)\//.test(p) || /\.(test|spec)\.[a-z]+$/.test(p);
+  }
+
+  static hash(text) {
+    return createHash('sha256').update(text).digest('hex');
+  }
+
+  // Runs the suite and requires the named test to fail. Then freezes that test file.
+  async reproduce({ test_file, test_name }) {
+    if (this.reproduction) throw new ToolError('the bug is already reproduced');
+    const { rel, full } = this.safePath(test_file);
+    if (!Workspace.isTestPath(rel)) throw new ToolError(`${rel} is not a test file (use test/ or *.test.*)`);
+    if (!test_name) throw new ToolError('test_name is required');
+    const content = await readFile(full, 'utf8').catch(() => { throw new ToolError(`${rel} does not exist; create it first`); });
+    if (!content.includes(test_name)) throw new ToolError(`test_name "${test_name}" does not appear in ${rel}`);
+
+    const result = await this.runTests();
+    if (result.ok) throw new ToolError('the suite passes, so this test does not capture the bug yet');
+    const failed = result.output.split('\n').some((line) => line.includes(test_name) && FAILURE_MARK.test(line));
+    if (!failed) {
+      throw new ToolError(`the suite fails, but "${test_name}" is not among the failures; the bug is not reproduced by this test`);
+    }
+    this.reproduction = { file: rel, name: test_name, hash: Workspace.hash(content) };
+    return `bug reproduced: "${test_name}" fails in ${rel}. Now fix the source and run the tests.`;
+  }
+
+  // Returns a reason string if the submission must be refused, or null if it may proceed.
+  async submitBlocker(diffPaths) {
+    if (!this.reproduction) return 'call reproduce with a failing regression test before submitting';
+    const { file, hash } = this.reproduction;
+    const content = await readFile(resolve(this.repoDir, file), 'utf8').catch(() => null);
+    if (content === null || Workspace.hash(content) !== hash) return `the reproduction test ${file} was changed or removed after reproduce`;
+    if (!diffPaths.some((p) => !Workspace.isTestPath(p))) return 'the diff changes only tests; the fix must change source code';
+    if (!this.testsPassedOnCurrentEdits) return 'run_tests must pass on your latest edits before submit_fix';
+    return null;
   }
 
   // Returns a normalised repo-relative path or throws ToolError.
@@ -149,7 +202,10 @@ export class Workspace {
     let ok;
     let output;
     try {
-      const { stdout, stderr } = await this.exec(cmd, args, { cwd: this.repoDir, timeout: LIMITS.testTimeoutMs });
+      // A target's `node --test` must not think it is a child of another test run.
+      const env = { ...process.env };
+      delete env.NODE_TEST_CONTEXT;
+      const { stdout, stderr } = await this.exec(cmd, args, { cwd: this.repoDir, timeout: LIMITS.testTimeoutMs, env });
       ok = true;
       output = `${stdout}${stderr}`;
     } catch (err) {
@@ -159,7 +215,7 @@ export class Workspace {
     this.testRuns += 1;
     this.testsPassedOnCurrentEdits = ok;
     this.lastTestOutput = output.slice(-LIMITS.outputChars);
-    return `tests ${ok ? 'PASSED' : 'FAILED'}\n${this.lastTestOutput}`;
+    return { ok, output, text: `tests ${ok ? 'PASSED' : 'FAILED'}\n${this.lastTestOutput}` };
   }
 
   // Full diff of everything the agent changed, including new files.
@@ -186,7 +242,11 @@ export class Workspace {
       case 'edit_file': return this.editFile(input);
       case 'run_tests': {
         if (this.testRuns >= 8) throw new ToolError('test-run budget for this issue is spent');
-        return this.runTests();
+        return (await this.runTests()).text;
+      }
+      case 'reproduce': {
+        if (this.testRuns >= 8) throw new ToolError('test-run budget for this issue is spent');
+        return this.reproduce(input);
       }
       default: throw new ToolError(`unknown tool: ${name}`);
     }

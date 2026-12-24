@@ -8,9 +8,12 @@ An autonomous maintainer assistant for allowlisted repositories. It triages issu
 issue (labelled steward:bug)
   → clone target (shallow)
   → agent loop (mode "agent", default), tools sandboxed to the checkout:
-      list_files · search_code · read_file · edit_file · run_tests · submit_fix · abstain
+      list_files · search_code · read_file · edit_file · reproduce · run_tests · submit_fix · abstain
       the model explores, edits and runs tests across steps (up to maxAgentSteps)
-      submit_fix is refused until run_tests passes on the latest edits
+      reproduce-first: it must write a regression test that FAILS on the current code;
+        that test file is then frozen (hash-checked at submit)
+      submit_fix is refused unless: the bug was reproduced, the frozen test is untouched,
+        the diff changes source (not only tests), and run_tests passes on the latest edits
   → or one-shot mode ("oneshot"): keyword-ranked files, one diff, retries with test feedback
   → independent reviewer model approves or rejects the diff
       ├─ reject → the agent (or the retry) keeps working, or abstains
@@ -22,6 +25,30 @@ issue (labelled steward:bug)
 Agent tool safety: every path is resolved inside the checkout, `..`, absolute paths, `.git/` and forbidden paths are refused, `edit_file` needs a unique match, and the test-run budget per issue is capped.
 
 Stage one, **triage**, separately labels new issues and posts a reproduction-oriented comment.
+
+## Use it from any MCP client
+
+`src/mcp.mjs` is a dependency-free MCP server (stdio). It gives any MCP client, such as Claude Code, Claude Desktop or your own agent, the steward's verification gates for one local checkout:
+
+| Tool | What it answers |
+| --- | --- |
+| `check_patch` | Is this diff safe and green? Refuses forbidden paths, applies it, runs the tests, restores the checkout. |
+| `verify_reproduction` | Does this test really reproduce the bug? The named test must be among the failures. |
+| `rank_files` | Which files are most likely involved in this issue? |
+| `triage_issue` | Is this a bug, feature, question, or does it need more info? |
+
+```json
+{
+  "mcpServers": {
+    "repo-steward": {
+      "command": "node",
+      "args": ["/path/to/repo-steward/src/mcp.mjs", "--repo-dir", "/path/to/your/checkout", "--test-command", "npm test"]
+    }
+  }
+}
+```
+
+The server needs no API key and no GitHub token. It never pushes or opens PRs. `check_patch` refuses to run when the checkout has uncommitted changes, because restoring would discard them.
 
 ## Safety model
 
@@ -44,7 +71,8 @@ Stage one, **triage**, separately labels new issues and posts a reproduction-ori
 ## Commands
 
 ```sh
-npm test                                 # 33 unit tests, no network
+npm test                                 # 53 tests, no network; agent and MCP tests use real git repos
+node src/mcp.mjs --repo-dir . --test-command "npm test"   # MCP server over stdio
 node src/run.mjs triage                  # classify and comment on new issues
 node src/run.mjs fix                     # repair labelled bugs, open draft PRs
 node src/run.mjs propose --target o/r --diff fix.diff --title "..." \
@@ -75,4 +103,5 @@ The workflow runs triage and fix every six hours. Its manual run lets you pick t
 - The sandbox is a fresh clone on the runner. Tests run with the runner's network and permissions, so only target repos you trust belong on the allowlist.
 - The ledger is a file uploaded as an artifact, not committed state. A future version should persist it to a dedicated branch.
 - Output quality depends on the model and on the repo's own tests. A passing test suite that doesn't cover the bug can still yield a wrong fix; the review step and your reading of the draft PR are the backstop.
-- This was built and unit-tested with mocked model and Git calls. It has not yet been run end-to-end against a live model and a live issue.
+- Reproduce-first detects a failing test by its name on a failure line (TAP `not ok`, `✖`, `✕`, `FAILED`, `1) name`). A runner with an unusual output format may need a new marker.
+- The agent and MCP server are tested against real git repositories with a scripted model. The pipeline has not yet been run end-to-end against a live model and a live issue.

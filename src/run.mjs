@@ -161,7 +161,7 @@ async function fix(config, gh, env, ledger) {
             title: `Fix #${issue.number}: ${issue.title}`.slice(0, 200),
             head: branch,
             base: defaultBranch,
-            body: renderPrBody({ issue, rationale: outcome.rationale, review: outcome.review, attempts: outcome.attempts, testOutput: outcome.testOutput, files: outcome.files }),
+            body: renderPrBody({ issue, rationale: outcome.rationale, review: outcome.review, attempts: outcome.attempts, testOutput: outcome.testOutput, files: outcome.files, reproduction: outcome.reproduction }),
           });
           await gh.comment(owner, repo, issue.number, `Steward opened a draft PR for review: ${pr.html_url}`);
           await gh.addLabels(owner, repo, issue.number, ['steward:proposed']);

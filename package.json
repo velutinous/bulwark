@@ -1,6 +1,10 @@
 {
   "name": "repo-steward",
-  "version": "0.1.0",
+  "version": "0.3.0",
+  "bin": {
+    "repo-steward": "src/run.mjs",
+    "repo-steward-mcp": "src/mcp.mjs"
+  },
   "private": true,
   "description": "Triages issues and proposes gated, test-verified draft PRs across allowlisted repositories.",
   "type": "module",
