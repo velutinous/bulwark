@@ -7,17 +7,19 @@ An autonomous maintainer assistant for allowlisted repositories. It triages issu
 ```
 issue (labelled steward:bug)
   → clone target (shallow)
-  → rank files: paths named in the issue, then keyword match, forbidden paths excluded
-  → model proposes a unified diff, or abstains
-  → policy gate: no forbidden paths, at least one file
-  → apply + run the repo's own test command
-      ├─ fail → feed the test output back, retry (up to maxAttempts)
-      └─ pass → independent reviewer model approves or rejects
-            ├─ reject → restore the tree, feed the reason back, retry
-            └─ approve → commit to steward/issue-N-slug, open a draft PR
-                         with rationale, review verdict and test output
+  → agent loop (mode "agent", default), tools sandboxed to the checkout:
+      list_files · search_code · read_file · edit_file · run_tests · submit_fix · abstain
+      the model explores, edits and runs tests across steps (up to maxAgentSteps)
+      submit_fix is refused until run_tests passes on the latest edits
+  → or one-shot mode ("oneshot"): keyword-ranked files, one diff, retries with test feedback
+  → independent reviewer model approves or rejects the diff
+      ├─ reject → the agent (or the retry) keeps working, or abstains
+      └─ approve → commit to steward/issue-N-slug, open a draft PR
+                   with rationale, review verdict and test output
   → ledger records every outcome; an issue is never retried forever
 ```
+
+Agent tool safety: every path is resolved inside the checkout, `..`, absolute paths, `.git/` and forbidden paths are refused, `edit_file` needs a unique match, and the test-run budget per issue is capped.
 
 Stage one, **triage**, separately labels new issues and posts a reproduction-oriented comment.
 

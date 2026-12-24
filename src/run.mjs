@@ -9,7 +9,9 @@ const readFileFs = readFile;
 import { join } from 'node:path';
 import { loadConfig, findTarget } from './config.mjs';
 import { GitHub } from './github.mjs';
-import { callModel } from './llm.mjs';
+import { callModel, callModelWithTools } from './llm.mjs';
+import { Workspace } from './agent/workspace.mjs';
+import { runAgentFix } from './agent/loop.mjs';
 import { heuristicCategory, buildTriagePrompt, parseTriageReply, renderComment } from './triage.mjs';
 import { verifyProposal } from './propose.mjs';
 import { attemptFix } from './fix.mjs';
@@ -65,6 +67,11 @@ async function fix(config, gh, env, ledger) {
   let modelCalls = 0;
   const modelCap = config.maxModelCallsPerRun;
   const callModelBudgeted = budgeted(modelFn(env), modelCap, (n) => (modelCalls = n));
+  const agentModelBudgeted = budgeted(
+    ({ system, messages, tools }) => callModelWithTools({ apiKey: env.ANTHROPIC_API_KEY, model: env.STEWARD_MODEL, system, messages, tools }),
+    modelCap,
+    (n) => (modelCalls = n),
+  );
   const summaryPath = env.GITHUB_STEP_SUMMARY;
   let prsOpened = 0;
 
@@ -103,21 +110,27 @@ async function fix(config, gh, env, ledger) {
         try {
           await rm(dir, { recursive: true, force: true });
           await cloneTarget({ owner, repo, dir, token: env.GITHUB_TOKEN });
-          const files = await listTrackedFiles(dir);
-          const ranked = rankFiles(files, issue, config.forbiddenPaths);
-          const context = await readContext(dir, ranked, (p) => readFileFs(p, 'utf8'));
-
-          const outcome = await attemptFix({
-            issue,
-            repoDir: dir,
-            testCommand,
-            forbiddenPaths: config.forbiddenPaths,
-            context: context.text,
-            model: callModelBudgeted,
-            reviewer: callModelBudgeted,
-            maxAttempts: config.maxAttempts,
-            onEvent: (e) => log('fix.step', { repo: repoName, issue: issue.number, ...e }),
-          });
+          const onEvent = (e) => log('fix.step', { repo: repoName, issue: issue.number, ...e });
+          const outcome = config.mode === 'agent'
+            ? await runAgentFix({
+              issue,
+              workspace: new Workspace({ repoDir: dir, forbiddenPaths: config.forbiddenPaths, testCommand }),
+              model: agentModelBudgeted,
+              reviewer: callModelBudgeted,
+              maxSteps: config.maxAgentSteps,
+              onEvent,
+            })
+            : await attemptFix({
+              issue,
+              repoDir: dir,
+              testCommand,
+              forbiddenPaths: config.forbiddenPaths,
+              context: (await readContext(dir, rankFiles(await listTrackedFiles(dir), issue, config.forbiddenPaths), (p) => readFileFs(p, 'utf8'))).text,
+              model: callModelBudgeted,
+              reviewer: callModelBudgeted,
+              maxAttempts: config.maxAttempts,
+              onEvent,
+            });
 
           if (outcome.status !== 'proposed') {
             results.push({ repo: repoName, number: issue.number, status: outcome.status, attempts: outcome.attempts, detail: outcome.reason ?? outcome.history.at(-1)?.reason ?? '' });

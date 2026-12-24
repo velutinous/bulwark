@@ -3,6 +3,8 @@
   "paused": false,
   "maxIssuesPerRun": 5,
   "maxPrsPerDay": 2,
+  "mode": "agent",
+  "maxAgentSteps": 25,
   "maxAttempts": 3,
   "maxAttemptsPerIssue": 6,
   "maxModelCallsPerRun": 40,
