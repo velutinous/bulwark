@@ -1,7 +1,16 @@
 {
   "dryRun": true,
+  "paused": false,
   "maxIssuesPerRun": 5,
   "maxPrsPerDay": 2,
+  "maxAttempts": 3,
+  "maxAttemptsPerIssue": 6,
+  "maxModelCallsPerRun": 40,
+  "fixCategories": ["bug"],
+  "workDir": ".steward-work",
+  "ledgerPath": "state/ledger.jsonl",
+  "authorName": "repo-steward",
+  "authorEmail": "repo-steward@users.noreply.github.com",
   "forbiddenPaths": [".github/", ".env", "secrets/", "credentials"],
   "targets": [
     {

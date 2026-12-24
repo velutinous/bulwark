@@ -30,6 +30,29 @@ export function isSafeBranch(branch, defaultBranch) {
   return branch !== defaultBranch && /^steward\/[a-z0-9][a-z0-9._-]*$/.test(branch);
 }
 
+// Kill switch: either the config file or the environment can pause everything.
+export function isPaused(config, env = {}) {
+  return config.paused === true || env.STEWARD_PAUSE === '1';
+}
+
+// Thrown when a per-run cost cap is reached. The run stops cleanly.
+export class BudgetExceeded extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'BudgetExceeded';
+  }
+}
+
+export function budgeted(fn, max, onCall = () => {}) {
+  let calls = 0;
+  return async (args) => {
+    if (calls >= max) throw new BudgetExceeded(`model call budget of ${max} reached`);
+    calls += 1;
+    onCall(calls);
+    return fn(args);
+  };
+}
+
 // Returns the list of reasons a proposal must be refused (empty = allowed).
 export function checkProposal({ paths, forbiddenPaths, botPrsToday, maxPrsPerDay, branch, defaultBranch }) {
   const reasons = [];

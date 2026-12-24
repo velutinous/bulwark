@@ -1,46 +1,76 @@
 # repo-steward
 
-A small, dependency-free agent that works through issues in allowlisted repositories.
+An autonomous maintainer assistant for allowlisted repositories. It triages issues, writes and tests fixes, gets an independent review, and opens **draft** PRs for a human to merge. It has no dependencies beyond Node 22.
 
-- **Triage:** classifies each open issue with a heuristic, then asks a model for a summary, reproduction steps and questions for the reporter. Results are posted as a comment and labelled.
-- **Propose:** takes a diff, checks it against guardrails, applies it to a local checkout, runs the target's tests, and only then opens a **draft** PR on a `steward/*` branch. Failing patches are reverted.
+## Pipeline
 
-It never merges, never pushes to the default branch, and never touches forbidden paths (workflows, secrets, credentials).
+```
+issue (labelled steward:bug)
+  → clone target (shallow)
+  → rank files: paths named in the issue, then keyword match, forbidden paths excluded
+  → model proposes a unified diff, or abstains
+  → policy gate: no forbidden paths, at least one file
+  → apply + run the repo's own test command
+      ├─ fail → feed the test output back, retry (up to maxAttempts)
+      └─ pass → independent reviewer model approves or rejects
+            ├─ reject → restore the tree, feed the reason back, retry
+            └─ approve → commit to steward/issue-N-slug, open a draft PR
+                         with rationale, review verdict and test output
+  → ledger records every outcome; an issue is never retried forever
+```
+
+Stage one, **triage**, separately labels new issues and posts a reproduction-oriented comment.
 
 ## Safety model
 
-| Rule | Where it lives |
+| Rule | Where |
 | --- | --- |
 | Only allowlisted repos | `steward.config.json` → `targets`, `findTarget()` |
-| `dryRun` on by default | `steward.config.json` → `dryRun` |
+| Dry-run by default: nothing posted, pushed or opened | `dryRun` |
+| Kill switch: config or environment | `paused`, `STEWARD_PAUSE=1`, `isPaused()` |
+| Model-call cap per run | `maxModelCallsPerRun`, `budgeted()` |
+| Attempts per issue, across runs | `maxAttemptsPerIssue`, `ledger.mjs` |
 | Daily cap on bot PRs | `maxPrsPerDay`, `botPrsToday()` |
-| Forbidden paths (`.github/`, secrets) | `forbiddenPaths`, `forbiddenHits()` |
-| Steward branches only, never default | `isSafeBranch()` |
-| Tests must pass before a PR opens | `verifyProposal()` |
-| Model output parsed defensively | `parseTriageReply()` |
+| Forbidden paths (`.github/`, secrets, credentials) | `forbiddenPaths`, checked on every diff |
+| Steward branches only, never the default branch | `isSafeBranch()` |
+| Tests must pass before a PR opens | `applyAndTest()` |
+| Reviewer must explicitly approve; anything unparseable is a reject | `parseReviewReply()` |
+| Issue text is treated as untrusted data in every prompt | `FIX_SYSTEM`, `REVIEW_SYSTEM` |
+| Token sent as an HTTP header, never in a URL | `authArgs()` |
+| Model may abstain instead of guessing | `{"abstain": true}` |
 
-## Usage
+## Commands
 
 ```sh
-npm test                       # unit tests, no network
-node src/run.mjs triage        # dry-run by default: logs what it would do
-node src/run.mjs propose --target owner/repo --diff fix.diff \
-  --title "Fix typo" --branch steward/fix-typo --repo-dir ../target-checkout
+npm test                                 # 33 unit tests, no network
+node src/run.mjs triage                  # classify and comment on new issues
+node src/run.mjs fix                     # repair labelled bugs, open draft PRs
+node src/run.mjs propose --target o/r --diff fix.diff --title "..." \
+  --branch steward/x --repo-dir ../checkout   # gate and test a patch you wrote
 ```
 
-Environment variables:
+Every step prints one JSON line. In Actions, a markdown summary of outcomes goes to the job summary page.
 
-- `GITHUB_TOKEN`: token with issues and pull-requests write access to the targets.
-- `ANTHROPIC_API_KEY`: needed only when `dryRun` is `false` for model-written triage.
-- `STEWARD_MODEL`: the model to use for triage. Set it as a repository variable, not in code.
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `STEWARD_TOKEN` (secret) | GitHub token with contents, issues and pull-requests write on the targets |
+| `ANTHROPIC_API_KEY` (secret) | Model access for triage, patches and review |
+| `STEWARD_MODEL` (variable) | Model to use; kept out of the code on purpose |
+| `STEWARD_PAUSE` (variable) | Set to `1` to stop all runs |
 
 ## Turning it on
 
-1. Keep `dryRun` as `true` and run the workflow manually. Read the JSON log.
-2. Set `dryRun` to `false` only after the output looks right for a few issues.
+1. Leave `dryRun` as `true` and run the workflow manually. Read the summary: it shows what would be proposed, the attempts used and the review verdicts.
+2. Label one low-risk issue with `steward:bug`, dry-run it, and check the diff it would have proposed.
+3. Set `dryRun` to `false` only after several dry runs look right.
 
-The scheduled workflow is `.github/workflows/steward.yml`. It runs every six hours.
+The workflow runs triage and fix every six hours. Its manual run lets you pick the stage. The attempt ledger is uploaded as a run artifact; keep it, because it is what stops the steward from retrying an issue forever.
 
-## Status
+## Limits, stated plainly
 
-This is a pilot. Triage and the propose gate are covered by unit tests. The end-to-end path (a model writing a diff, then `propose` opening a PR) has not yet been run against a live repository.
+- The sandbox is a fresh clone on the runner. Tests run with the runner's network and permissions, so only target repos you trust belong on the allowlist.
+- The ledger is a file uploaded as an artifact, not committed state. A future version should persist it to a dedicated branch.
+- Output quality depends on the model and on the repo's own tests. A passing test suite that doesn't cover the bug can still yield a wrong fix; the review step and your reading of the draft PR are the backstop.
+- This was built and unit-tested with mocked model and Git calls. It has not yet been run end-to-end against a live model and a live issue.

@@ -1,14 +1,23 @@
 #!/usr/bin/env node
 // Usage:
 //   node src/run.mjs triage [--config steward.config.json]
-//   node src/run.mjs propose --target owner/repo --diff path/to/file.diff --title "..." --branch steward/slug --repo-dir path
-// Every step prints one JSON line so the GitHub Action log is easy to audit.
-import { readFile } from 'node:fs/promises';
+//   node src/run.mjs fix    [--config steward.config.json]
+//   node src/run.mjs propose --target owner/repo --diff file.diff --title "..." --branch steward/x --repo-dir dir
+// Every step prints one JSON line so the Actions log is an audit trail.
+import { readFile, appendFile, rm } from 'node:fs/promises';
+const readFileFs = readFile;
+import { join } from 'node:path';
 import { loadConfig, findTarget } from './config.mjs';
 import { GitHub } from './github.mjs';
 import { callModel } from './llm.mjs';
 import { heuristicCategory, buildTriagePrompt, parseTriageReply, renderComment } from './triage.mjs';
 import { verifyProposal } from './propose.mjs';
+import { attemptFix } from './fix.mjs';
+import { rankFiles, readContext } from './context.mjs';
+import { Ledger } from './ledger.mjs';
+import { cloneTarget, listTrackedFiles, branchName, commitAndPush } from './git.mjs';
+import { renderSummary, renderPrBody } from './report.mjs';
+import { isPaused, budgeted, BudgetExceeded, withinDailyBudget } from './policy.mjs';
 
 const log = (event, data = {}) => console.log(JSON.stringify({ at: new Date().toISOString(), event, ...data }));
 
@@ -17,6 +26,10 @@ function parseArgs(argv) {
   const flags = {};
   for (let i = 0; i < rest.length; i += 2) flags[rest[i].replace(/^--/, '')] = rest[i + 1];
   return { command, flags };
+}
+
+function modelFn(env) {
+  return ({ system, user }) => callModel({ apiKey: env.ANTHROPIC_API_KEY, model: env.STEWARD_MODEL, system, user, maxTokens: 4000 });
 }
 
 async function triage(config, gh, env) {
@@ -28,9 +41,7 @@ async function triage(config, gh, env) {
       const heuristic = heuristicCategory(issue);
       let triage = { category: heuristic, summary: '', reproduction_steps: [], missing_info: [] };
       if (useModel) {
-        const prompt = buildTriagePrompt(issue);
-        const reply = await callModel({ apiKey: env.ANTHROPIC_API_KEY, model: env.STEWARD_MODEL, ...prompt });
-        triage = parseTriageReply(reply);
+        triage = parseTriageReply(await modelFn(env)(buildTriagePrompt(issue)));
       }
       const body = renderComment(triage);
       if (config.dryRun) {
@@ -42,6 +53,123 @@ async function triage(config, gh, env) {
       log('triage.posted', { repo: `${owner}/${repo}`, issue: issue.number, category: triage.category });
     }
   }
+}
+
+function labelNames(issue) {
+  return (issue.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
+}
+
+async function fix(config, gh, env, ledger) {
+  const startedAt = new Date().toISOString();
+  const results = [];
+  let modelCalls = 0;
+  const modelCap = config.maxModelCallsPerRun;
+  const callModelBudgeted = budgeted(modelFn(env), modelCap, (n) => (modelCalls = n));
+  const summaryPath = env.GITHUB_STEP_SUMMARY;
+  let prsOpened = 0;
+
+  const finish = async () => {
+    const summary = renderSummary({ startedAt, dryRun: config.dryRun, results, modelCalls, maxModelCalls: modelCap });
+    log('run.summary', { outcomes: results.length, modelCalls });
+    if (summaryPath) await appendFile(summaryPath, summary);
+  };
+
+  if (isPaused(config, env)) {
+    log('run.paused', { reason: 'config.paused or STEWARD_PAUSE is set' });
+    results.push({ repo: 'all', number: '-', status: 'paused', detail: 'kill switch is on' });
+    return finish();
+  }
+
+  const pendingPrsBase = {};
+  for (const target of config.targets) {
+    const repoName = `${target.owner}/${target.repo}`;
+    pendingPrsBase[repoName] = await gh.botPrsToday(target.owner, target.repo);
+  }
+
+  try {
+    for (const target of config.targets) {
+      const { owner, repo, testCommand } = target;
+      const repoName = `${owner}/${repo}`;
+      const defaultBranch = await gh.defaultBranch(owner, repo);
+      const candidates = (await gh.openIssues(owner, repo, config.maxIssuesPerRun * 3)).filter((issue) => {
+        const labels = labelNames(issue);
+        const wanted = config.fixCategories.some((c) => labels.includes(`steward:${c}`));
+        return wanted && !labels.includes('steward:proposed') && !ledger.isProposed(repoName, issue.number)
+          && ledger.attemptsFor(repoName, issue.number) < config.maxAttemptsPerIssue;
+      }).slice(0, config.maxIssuesPerRun);
+
+      for (const issue of candidates) {
+        const dir = join(config.workDir, `${repo}-${issue.number}`);
+        try {
+          await rm(dir, { recursive: true, force: true });
+          await cloneTarget({ owner, repo, dir, token: env.GITHUB_TOKEN });
+          const files = await listTrackedFiles(dir);
+          const ranked = rankFiles(files, issue, config.forbiddenPaths);
+          const context = await readContext(dir, ranked, (p) => readFileFs(p, 'utf8'));
+
+          const outcome = await attemptFix({
+            issue,
+            repoDir: dir,
+            testCommand,
+            forbiddenPaths: config.forbiddenPaths,
+            context: context.text,
+            model: callModelBudgeted,
+            reviewer: callModelBudgeted,
+            maxAttempts: config.maxAttempts,
+            onEvent: (e) => log('fix.step', { repo: repoName, issue: issue.number, ...e }),
+          });
+
+          if (outcome.status !== 'proposed') {
+            results.push({ repo: repoName, number: issue.number, status: outcome.status, attempts: outcome.attempts, detail: outcome.reason ?? outcome.history.at(-1)?.reason ?? '' });
+            if (!config.dryRun) await ledger.record({ repo: repoName, number: issue.number, status: outcome.status, attempts: outcome.attempts });
+            continue;
+          }
+
+          const budgetLeft = withinDailyBudget(pendingPrsBase[repoName] + prsOpened, config.maxPrsPerDay);
+          if (config.dryRun) {
+            results.push({ repo: repoName, number: issue.number, status: 'would_propose', attempts: outcome.attempts, detail: `${outcome.files.join(', ')} · review ${outcome.review.verdict}` });
+            continue;
+          }
+          if (!budgetLeft) {
+            results.push({ repo: repoName, number: issue.number, status: 'budget', attempts: outcome.attempts, detail: 'daily PR budget reached' });
+            continue;
+          }
+
+          const branch = branchName(issue.number, issue.title);
+          await commitAndPush({
+            dir,
+            branch,
+            message: `Fix #${issue.number}: ${issue.title}\n\n${outcome.rationale}`,
+            token: env.GITHUB_TOKEN,
+            authorName: config.authorName,
+            authorEmail: config.authorEmail,
+          });
+          const pr = await gh.createDraftPr(owner, repo, {
+            title: `Fix #${issue.number}: ${issue.title}`.slice(0, 200),
+            head: branch,
+            base: defaultBranch,
+            body: renderPrBody({ issue, rationale: outcome.rationale, review: outcome.review, attempts: outcome.attempts, testOutput: outcome.testOutput, files: outcome.files }),
+          });
+          await gh.comment(owner, repo, issue.number, `Steward opened a draft PR for review: ${pr.html_url}`);
+          await gh.addLabels(owner, repo, issue.number, ['steward:proposed']);
+          prsOpened += 1;
+          await ledger.record({ repo: repoName, number: issue.number, status: 'proposed', attempts: outcome.attempts, pr: pr.html_url });
+          results.push({ repo: repoName, number: issue.number, status: 'pr_opened', attempts: outcome.attempts, detail: pr.html_url });
+          log('fix.pr_opened', { repo: repoName, issue: issue.number, url: pr.html_url });
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      }
+    }
+  } catch (err) {
+    if (err instanceof BudgetExceeded) {
+      log('run.budget_stop', { message: err.message });
+      results.push({ repo: 'run', number: '-', status: 'budget_stop', detail: err.message });
+    } else {
+      throw err;
+    }
+  }
+  await finish();
 }
 
 async function propose(config, gh, flags) {
@@ -82,7 +210,14 @@ async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   const config = await loadConfig(flags.config ?? 'steward.config.json');
   const gh = new GitHub({ token: process.env.GITHUB_TOKEN });
-  if (command === 'triage') return triage(config, gh, process.env);
+  if (command === 'triage') {
+    if (isPaused(config, process.env)) return log('run.paused', {});
+    return triage(config, gh, process.env);
+  }
+  if (command === 'fix') {
+    const ledger = await new Ledger(config.ledgerPath).load();
+    return fix(config, gh, process.env, ledger);
+  }
   if (command === 'propose') return propose(config, gh, flags);
   throw new Error(`unknown command: ${command ?? '(none)'}`);
 }

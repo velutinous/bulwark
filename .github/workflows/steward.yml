@@ -4,24 +4,50 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+    inputs:
+      stage:
+        description: 'Which stage to run'
+        type: choice
+        options: [triage, fix]
+        default: triage
+
+concurrency:
+  group: repo-steward
+  cancel-in-progress: false
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
 
 jobs:
-  triage:
+  steward:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      GITHUB_TOKEN: ${{ secrets.STEWARD_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      STEWARD_MODEL: ${{ vars.STEWARD_MODEL }}
+      STEWARD_PAUSE: ${{ vars.STEWARD_PAUSE }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Triage open issues (dry-run unless steward.config.json sets dryRun false)
-        env:
-          GITHUB_TOKEN: ${{ secrets.STEWARD_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          STEWARD_MODEL: ${{ vars.STEWARD_MODEL }}
+      - name: Test the steward itself
+        run: node --test
+      - name: Triage new issues
+        if: github.event.inputs.stage != 'fix'
         run: node src/run.mjs triage --config steward.config.json
+      - name: Repair labelled bugs and open draft PRs
+        if: github.event.inputs.stage == 'fix' || github.event_name == 'schedule'
+        run: node src/run.mjs fix --config steward.config.json
+      - name: Persist the attempt ledger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: steward-ledger
+          path: state/ledger.jsonl
+          if-no-files-found: ignore
