@@ -21,8 +21,15 @@
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
   .panel > .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--border); }
   .bar label { color: var(--muted); font-size: 13px; }
-  select, button { background: #0d1117; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font: inherit; font-size: 13px; cursor: pointer; }
-  button:hover, select:hover { border-color: var(--accent); }
+  select, button, input { background: #0d1117; color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font: inherit; font-size: 13px; cursor: pointer; }
+  input { cursor: text; }
+  input#repo { min-width: 240px; flex: 1; }
+  button:hover, select:hover, input:focus { border-color: var(--accent); }
+  .modes { display: flex; gap: 4px; }
+  .modes button { color: var(--muted); }
+  .modes button.on { color: #fff; background: rgba(107,52,219,.22); border-color: var(--accent); }
+  #scanBtn[disabled] { opacity: .5; cursor: default; border-color: var(--border); }
+  .bar .loc { font: 12px ui-monospace, monospace; }
   .samples { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
   textarea { width: 100%; min-height: 420px; resize: vertical; border: 0; background: #0d1117; color: #e6edf3;
     font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 12px; tab-size: 2; outline: none; }
@@ -62,13 +69,19 @@
 <header>
   <h1><b>Bulwark</b> · security scan</h1>
   <p class="sub">The same static scanner that runs in CI, running entirely in your browser — nothing is uploaded.
-  Paste code, pick a filename, and see findings anchored to the line that proves them, with secrets masked.
+  Paste code or scan a whole public GitHub repo, and see findings anchored to the line that proves them, with secrets masked.
   <a href="https://github.com/velutinous/bulwark">Source &amp; CLI →</a></p>
 </header>
 
 <main>
   <section class="panel">
     <div class="bar">
+      <div class="modes" id="modes">
+        <button data-mode="paste" class="on">Paste code</button>
+        <button data-mode="repo">Scan a GitHub repo</button>
+      </div>
+    </div>
+    <div class="bar" id="pasteBar">
       <label for="file">Filename</label>
       <select id="file">
         <option value="app.js">app.js</option>
@@ -78,6 +91,12 @@
         <option value="notes.txt">notes.txt</option>
       </select>
       <div class="samples" id="samples"></div>
+    </div>
+    <div class="bar" id="repoBar" style="display:none">
+      <input id="repo" placeholder="owner/name or github.com URL" spellcheck="false" />
+      <input id="branch" placeholder="branch (optional)" style="max-width:140px" spellcheck="false" />
+      <button id="scanBtn">Scan</button>
+      <span class="loc" id="repoStatus"></span>
     </div>
     <textarea id="code" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
   </section>
@@ -99,6 +118,7 @@
 
 <script type="module">
 import { scanText, countBySeverity, SEVERITY_ORDER } from './scanner.browser.js';
+import { parseRepo, scanGitHubRepo } from './github-scan.js';
 
 const S = (...p) => p.join(''); // keep sample tokens out of the page source
 const SAMPLES = {
@@ -159,15 +179,11 @@ const SAMPLES = {
 const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-function render() {
-  const file = $('file').value;
-  const findings = scanText(file, $('code').value);
+function renderFindings(findings, metaText) {
   const counts = countBySeverity(findings);
-  $('meta').textContent = `${findings.length} finding${findings.length === 1 ? '' : 's'} in ${file}`;
-
+  $('meta').textContent = metaText;
   $('counts').innerHTML = SEVERITY_ORDER.map((s) =>
     `<span class="chip ${counts[s] ? 'on ' + s : ''}"><b>${counts[s] ?? 0}</b> ${s}</span>`).join('');
-
   if (findings.length === 0) {
     $('list').innerHTML = '<div class="clean"><div class="big">✓</div>No findings. Clean under the current rules.</div>';
     return;
@@ -177,11 +193,12 @@ function render() {
     const pre = esc(f.snippet.slice(0, col));
     const hit = esc(f.snippet.slice(col, col + 14)) || esc(f.snippet.slice(col));
     const post = esc(f.snippet.slice(col + (hit.length || 0)));
+    const where = f.file ? `${esc(f.file)}:${f.line}` : `line ${f.line}`;
     return `<div class="finding ${f.severity}">
       <div class="top">
         <span class="sev ${f.severity}">${f.severity}</span>
         <span class="rule">${esc(f.ruleId)}</span>
-        <span class="loc">${esc(f.cwe || '')} · line ${f.line}</span>
+        <span class="loc">${esc(f.cwe || '')} · ${where}</span>
       </div>
       <div class="title">${esc(f.title)}</div>
       <div class="desc">${esc(f.description)}</div>
@@ -190,16 +207,61 @@ function render() {
   }).join('');
 }
 
+function renderPaste() {
+  const file = $('file').value;
+  const findings = scanText(file, $('code').value);
+  renderFindings(findings, `${findings.length} finding${findings.length === 1 ? '' : 's'} in ${file}`);
+}
+
 const sampleBar = $('samples');
 Object.keys(SAMPLES).forEach((name, i) => {
   const b = document.createElement('button');
   b.textContent = name;
-  b.onclick = () => { $('file').value = SAMPLES[name].file; $('code').value = SAMPLES[name].code; render(); };
+  b.onclick = () => { $('file').value = SAMPLES[name].file; $('code').value = SAMPLES[name].code; renderPaste(); };
   sampleBar.appendChild(b);
   if (i === 0) setTimeout(() => b.click(), 0);
 });
-$('code').addEventListener('input', render);
-$('file').addEventListener('change', render);
+$('code').addEventListener('input', renderPaste);
+$('file').addEventListener('change', renderPaste);
+
+function setMode(mode) {
+  for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('on', b.dataset.mode === mode);
+  $('pasteBar').style.display = mode === 'paste' ? '' : 'none';
+  $('code').style.display = mode === 'paste' ? '' : 'none';
+  $('repoBar').style.display = mode === 'repo' ? '' : 'none';
+  if (mode === 'paste') renderPaste();
+  else { $('meta').textContent = ''; $('counts').innerHTML = ''; $('list').innerHTML = '<div class="clean" style="color:var(--muted)">Enter a public GitHub repo and press Scan. Everything runs in your browser.</div>'; }
+}
+for (const b of document.querySelectorAll('#modes button')) b.onclick = () => setMode(b.dataset.mode);
+
+async function scanRepo() {
+  let target;
+  try { target = parseRepo($('repo').value); } catch (e) { $('repoStatus').textContent = e.message; return; }
+  const branch = $('branch').value.trim() || target.branch || null;
+  const btn = $('scanBtn');
+  btn.disabled = true;
+  $('repoStatus').textContent = 'resolving…';
+  $('list').innerHTML = '';
+  $('counts').innerHTML = '';
+  try {
+    const result = await scanGitHubRepo({
+      owner: target.owner, repo: target.repo, branch,
+      onProgress: ({ done, total }) => { $('repoStatus').textContent = `scanning ${done}/${total}…`; },
+    });
+    $('repoStatus').textContent = '';
+    const label = `${result.findings.length} finding${result.findings.length === 1 ? '' : 's'} across ${result.filesScanned} files in ${target.owner}/${target.repo}@${result.ref}${result.truncated ? ` (first ${result.filesScanned} of ${result.filesTotal})` : ''}`;
+    renderFindings(result.findings, label);
+  } catch (e) {
+    $('repoStatus').textContent = '';
+    $('meta').textContent = '';
+    $('counts').innerHTML = '';
+    $('list').innerHTML = `<div class="clean" style="color:var(--crit)">${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('scanBtn').addEventListener('click', scanRepo);
+$('repo').addEventListener('keydown', (e) => { if (e.key === 'Enter') scanRepo(); });
 </script>
 </body>
 </html>
