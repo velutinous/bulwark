@@ -42,6 +42,16 @@ Stage one, **triage**, separately labels new issues and posts a reproduction-ori
 node src/run.mjs scan --sarif bulwark-scan.sarif --fail-on critical
 ```
 
+### Scanning a live website
+
+`node src/run.mjs web <url>` fetches a page and its inline and linked scripts and scans the client-side code a browser actually receives — **leaked secrets** (API keys shipped in frontend bundles) and **dangerous sinks** (`eval`, `Function`, disabled TLS). Server-only rules (SQL/command injection) and noisy framework matches are left out of the web rule set. It runs server-side, so there is no CORS limit; it needs no token and no model.
+
+```sh
+node src/run.mjs web https://example.com --sarif web-scan.sarif --fail-on high --max-scripts 20
+```
+
+Each finding names its resource (`… · inline script #2`, or the script URL) and line, secrets are masked, and SARIF output carries a fingerprint per finding. Only scan sites you own or are authorized to test. The browser demo offers the same scan client-side through a public CORS relay; the CLI is the robust, relay-free path.
+
 ## Use it from any MCP client
 
 `src/mcp.mjs` is a dependency-free MCP server (stdio). It gives any MCP client, such as Claude Code, Claude Desktop or your own agent, the bulwark's verification gates for one local checkout:
@@ -88,8 +98,9 @@ The server needs no API key and no GitHub token. It never pushes or opens PRs. `
 ## Commands
 
 ```sh
-npm test                                 # 79 tests, no network; agent, scan and MCP tests use real git repos
+npm test                                 # 86 tests, no network; agent, scan and MCP tests use real git repos
 node src/run.mjs scan                     # static security scan; writes SARIF, exits non-zero on the gate
+node src/run.mjs web <url>               # scan a live website's client-side code (secrets, dangerous sinks)
 node src/mcp.mjs --repo-dir . --test-command "npm test"   # MCP server over stdio
 node src/run.mjs triage                  # classify and comment on new issues
 node src/run.mjs fix                     # repair labelled bugs, open draft PRs

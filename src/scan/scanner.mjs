@@ -54,14 +54,18 @@ export function fingerprint(ruleId, file, snippet) {
   return createHash('sha256').update(`${ruleId}\u0000${file}\u0000${snippet}`).digest('hex').slice(0, 16);
 }
 
-// Applies every applicable rule to one file's text. Returns findings (secrets masked).
-export function scanText(file, text) {
-  const ext = extname(file);
+// Applies every applicable rule to one file's text. Returns findings (secrets
+// masked). opts.ruleIds restricts to a subset of rules; opts.ext overrides the
+// language inferred from the filename (both used by website scanning).
+export function scanText(file, text, opts = {}) {
+  const only = opts.ruleIds ? new Set(opts.ruleIds) : null;
+  const ext = opts.ext ?? extname(file);
   const lines = text.split('\n');
   const findings = [];
   const seen = new Set();
 
   for (const rule of RULES) {
+    if (only && !only.has(rule.id)) continue;
     if (rule.langs && !rule.langs.includes(ext)) continue;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];

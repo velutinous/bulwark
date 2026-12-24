@@ -3,6 +3,7 @@
 //   node src/run.mjs triage [--config bulwark.config.json]
 //   node src/run.mjs fix    [--config bulwark.config.json]
 //   node src/run.mjs propose --target owner/repo --diff file.diff --title "..." --branch bulwark/x --repo-dir dir
+//   node src/run.mjs web <url> [--sarif file] [--fail-on sev] [--max-scripts n]
 // Every step prints one JSON line so the Actions log is an audit trail.
 import { readFile, appendFile, rm } from 'node:fs/promises';
 const readFileFs = readFile;
@@ -18,9 +19,10 @@ import { attemptFix } from './fix.mjs';
 import { rankFiles, readContext } from './context.mjs';
 import { Ledger } from './ledger.mjs';
 import { cloneTarget, listTrackedFiles, branchName, commitAndPush } from './git.mjs';
-import { renderSummary, renderPrBody, renderScanReport } from './report.mjs';
+import { renderSummary, renderPrBody, renderScanReport, renderWebReport } from './report.mjs';
 import { isPaused, budgeted, BudgetExceeded, withinDailyBudget } from './policy.mjs';
 import { scanRepo, meetsGate } from './scan/scanner.mjs';
+import { scanWebsite, WEB_LIMITS } from './scan/webscan.mjs';
 import { toSarif } from './scan/sarif.mjs';
 import { writeFile } from 'node:fs/promises';
 
@@ -29,8 +31,18 @@ const log = (event, data = {}) => console.log(JSON.stringify({ at: new Date().to
 function parseArgs(argv) {
   const [command, ...rest] = argv;
   const flags = {};
-  for (let i = 0; i < rest.length; i += 2) flags[rest[i].replace(/^--/, '')] = rest[i + 1];
-  return { command, flags };
+  const positionals = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith('--')) {
+      const key = a.replace(/^--/, '');
+      const next = rest[i + 1];
+      if (next === undefined || next.startsWith('--')) { flags[key] = true; } else { flags[key] = next; i++; }
+    } else {
+      positionals.push(a);
+    }
+  }
+  return { command, flags, positionals };
 }
 
 function modelFn(env) {
@@ -242,8 +254,32 @@ async function scan(config, flags, env) {
   }
 }
 
+// Static security scan of a live website's client-side code. No token or model.
+async function web(flags, positionals, env) {
+  const url = flags.url ?? positionals[0];
+  if (!url) throw new Error('usage: web <url> [--sarif file] [--fail-on sev] [--max-scripts n]');
+  const limits = { ...WEB_LIMITS, ...(flags['max-scripts'] ? { maxScripts: Number(flags['max-scripts']) } : {}) };
+  const fetchImpl = (u) => fetch(u, { redirect: 'follow', headers: { 'user-agent': 'bulwark-scanner' } });
+
+  const result = await scanWebsite({ url, fetchImpl, limits, onProgress: ({ done, total }) => log('web.progress', { done, total }) });
+  for (const f of result.findings) log('web.finding', { rule: f.ruleId, severity: f.severity, resource: f.file, line: f.line });
+
+  const report = renderWebReport(result);
+  process.stdout.write(`\n${report}\n`);
+  if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, report);
+  if (flags.sarif) await writeFile(flags.sarif, JSON.stringify(toSarif(result.findings), null, 2));
+  log('web.done', { url: result.url, inline: result.inlineScripts, scripts: result.scriptsScanned, findings: result.findings.length, sarif: flags.sarif ?? null });
+
+  const gate = flags['fail-on'] ?? 'high';
+  if (gate !== 'off' && meetsGate(result.findings, gate)) {
+    log('web.gate_failed', { threshold: gate });
+    process.exitCode = 2;
+  }
+}
+
 async function main() {
-  const { command, flags } = parseArgs(process.argv.slice(2));
+  const { command, flags, positionals } = parseArgs(process.argv.slice(2));
+  if (command === 'web') return web(flags, positionals, process.env); // needs no repo config
   const config = await loadConfig(flags.config ?? 'bulwark.config.json');
   const gh = () => new GitHub({ token: process.env.GITHUB_TOKEN });
   if (command === 'scan') return scan(config, flags, process.env);

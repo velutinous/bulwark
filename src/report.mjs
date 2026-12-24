@@ -21,6 +21,30 @@ export function renderScanReport({ findings, filesScanned, suppressed, rulesCoun
   return lines.join('\n') + '\n';
 }
 
+// Renders a website-scan report for humans (console or job summary).
+export function renderWebReport({ findings, url, inlineScripts, scriptsScanned, scriptsFound, truncated }) {
+  const order = ['critical', 'high', 'medium', 'low'];
+  const counts = findings.reduce((a, f) => ({ ...a, [f.severity]: (a[f.severity] ?? 0) + 1 }), {});
+  const lines = [
+    '# bulwark website scan',
+    '',
+    `Target: ${url}`,
+    `Scanned the page, ${inlineScripts} inline script${inlineScripts === 1 ? '' : 's'} and ${scriptsScanned} linked script${scriptsScanned === 1 ? '' : 's'}${truncated ? ` (of ${scriptsFound} found)` : ''}.`,
+    `Findings: ${findings.length} — ${order.map((s) => `${counts[s] ?? 0} ${s}`).join(', ')}.`,
+  ];
+  if (findings.length === 0) {
+    lines.push('', 'No findings in the client-side code. ✅');
+    return lines.join('\n') + '\n';
+  }
+  lines.push('', '| Severity | Rule | Resource | Evidence |', '| --- | --- | --- | --- |');
+  for (const f of findings) {
+    const ev = f.snippet.replace(/\|/g, '\\|').slice(0, 120);
+    lines.push(`| ${f.severity} | \`${f.ruleId}\`${f.cwe ? ` (${f.cwe})` : ''} | \`${f.file.replace(/\|/g, '\\|')}:${f.line}\` | \`${ev}\` |`);
+  }
+  lines.push('', 'This scans only the client-side code a browser receives (leaked secrets, dangerous sinks). Only scan sites you own or are authorized to test.');
+  return lines.join('\n') + '\n';
+}
+
 // Renders a run summary for the GitHub Actions job summary page.
 export function renderSummary({ startedAt, dryRun, results, modelCalls, maxModelCalls }) {
   const counts = results.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
