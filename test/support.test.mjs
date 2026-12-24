@@ -30,7 +30,7 @@ test('ledger starts empty when no file exists', async () => {
 
 test('kill switch from config or environment', () => {
   assert.equal(isPaused({ paused: true }, {}), true);
-  assert.equal(isPaused({ paused: false }, { STEWARD_PAUSE: '1' }), true);
+  assert.equal(isPaused({ paused: false }, { BULWARK_PAUSE: '1' }), true);
   assert.equal(isPaused({ paused: false }, {}), false);
 });
 
@@ -41,9 +41,9 @@ test('budgeted wrapper stops at the cap', async () => {
   await assert.rejects(() => call({}), BudgetExceeded);
 });
 
-test('branch names are safe and steward-prefixed', () => {
-  assert.equal(branchName(12, 'Crash on start!!'), 'steward/issue-12-crash-on-start');
-  assert.equal(branchName(1, '!!!'), 'steward/issue-1-fix');
+test('branch names are safe and bulwark-prefixed', () => {
+  assert.equal(branchName(12, 'Crash on start!!'), 'bulwark/issue-12-crash-on-start');
+  assert.equal(branchName(1, '!!!'), 'bulwark/issue-1-fix');
 });
 
 test('the token travels as a header, never in a URL', () => {

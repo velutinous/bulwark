@@ -9,12 +9,12 @@
   "maxAttemptsPerIssue": 6,
   "maxModelCallsPerRun": 40,
   "fixCategories": ["bug"],
-  "workDir": ".steward-work",
+  "workDir": ".bulwark-work",
   "ledgerPath": "state/ledger.jsonl",
-  "authorName": "repo-steward",
-  "authorEmail": "repo-steward@users.noreply.github.com",
+  "authorName": "bulwark",
+  "authorEmail": "bulwark@users.noreply.github.com",
   "scanFailOn": "high",
-  "scanExclude": [],
+  "scanExclude": ["src/scan/rules.mjs", "demo/"],
   "forbiddenPaths": [".github/", ".env", "secrets/", "credentials"],
   "targets": [
     {

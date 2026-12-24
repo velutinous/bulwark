@@ -1,4 +1,4 @@
-name: steward
+name: bulwark
 
 on:
   schedule:
@@ -12,14 +12,14 @@ on:
         default: triage
 
 concurrency:
-  group: repo-steward
+  group: bulwark
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  steward:
+  bulwark:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -27,28 +27,28 @@ jobs:
       issues: write
       pull-requests: write
     env:
-      GITHUB_TOKEN: ${{ secrets.STEWARD_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.BULWARK_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      STEWARD_MODEL: ${{ vars.STEWARD_MODEL }}
-      STEWARD_PAUSE: ${{ vars.STEWARD_PAUSE }}
+      BULWARK_MODEL: ${{ vars.BULWARK_MODEL }}
+      BULWARK_PAUSE: ${{ vars.BULWARK_PAUSE }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Test the steward itself
+      - name: Test the bulwark itself
         run: node --test
       - name: Triage new issues
         if: github.event.inputs.stage != 'fix'
-        run: node src/run.mjs triage --config steward.config.json
+        run: node src/run.mjs triage --config bulwark.config.json
       - name: Repair labelled bugs and open draft PRs
         if: github.event.inputs.stage == 'fix' || github.event_name == 'schedule'
-        run: node src/run.mjs fix --config steward.config.json
+        run: node src/run.mjs fix --config bulwark.config.json
       - name: Persist the attempt ledger
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: steward-ledger
+          name: bulwark-ledger
           path: state/ledger.jsonl
           if-no-files-found: ignore
 
@@ -65,13 +65,13 @@ jobs:
           node-version: 22
       - name: Static security scan
         id: scan
-        run: node src/run.mjs scan --config steward.config.json --sarif steward-scan.sarif
+        run: node src/run.mjs scan --config bulwark.config.json --sarif bulwark-scan.sarif
         continue-on-error: true
       - name: Upload SARIF to code scanning
         if: always()
         uses: github/codeql-action/upload-sarif@v3
         with:
-          sarif_file: steward-scan.sarif
+          sarif_file: bulwark-scan.sarif
       - name: Fail the job if the scan gate tripped
         if: steps.scan.outcome == 'failure'
         run: |

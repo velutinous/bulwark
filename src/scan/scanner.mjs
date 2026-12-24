@@ -15,7 +15,7 @@ const DEFAULT_EXCLUDE = [
 ];
 const EXCLUDE_EXT = new Set(['.min.js', '.map', '.lock', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.svg', '.woff', '.woff2', '.pdf', '.zip', '.gz']);
 const MAX_FILE_BYTES = 1024 * 1024;
-const SUPPRESS = /\b(steward-ignore|nosec)\b/;
+const SUPPRESS = /\b(bulwark-ignore|nosec)\b/;
 
 const isExcluded = (path, extra) =>
   [...DEFAULT_EXCLUDE, ...extra].some((p) => (p.endsWith('/') ? path.startsWith(p) || path.includes(`/${p}`) : path === p || path.endsWith(`/${p}`)))
@@ -86,7 +86,7 @@ async function trackedFiles(repoDir, exec) {
 
 async function loadBaseline(repoDir) {
   try {
-    const text = await readFile(join(repoDir, '.steward-scanignore'), 'utf8');
+    const text = await readFile(join(repoDir, '.bulwark-scanignore'), 'utf8');
     return new Set(text.split('\n').map((l) => l.split('#')[0].trim()).filter(Boolean));
   } catch {
     return new Set();

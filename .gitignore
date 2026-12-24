@@ -1,4 +1,4 @@
-.steward-work/
-.steward-proposal.diff
-steward-scan.sarif
+.bulwark-work/
+.bulwark-proposal.diff
+bulwark-scan.sarif
 node_modules/

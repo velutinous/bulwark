@@ -1,4 +1,4 @@
-# repo-steward
+# Bulwark
 
 An autonomous maintainer and **defensive security** assistant for allowlisted repositories. It scans your own source for vulnerabilities with evidence, triages issues, writes and tests fixes, gets an independent review, and opens **draft** PRs for a human to merge. It has no dependencies beyond Node 22.
 
@@ -7,7 +7,7 @@ Think of it as the defensive mirror of an autonomous pentest tool: instead of at
 ## Pipeline
 
 ```
-issue (labelled steward:bug)
+issue (labelled bulwark:bug)
   → clone target (shallow)
   → agent loop (mode "agent", default), tools sandboxed to the checkout:
       list_files · search_code · read_file · edit_file · reproduce · run_tests · submit_fix · abstain
@@ -19,7 +19,7 @@ issue (labelled steward:bug)
   → or one-shot mode ("oneshot"): keyword-ranked files, one diff, retries with test feedback
   → independent reviewer model approves or rejects the diff
       ├─ reject → the agent (or the retry) keeps working, or abstains
-      └─ approve → commit to steward/issue-N-slug, open a draft PR
+      └─ approve → commit to bulwark/issue-N-slug, open a draft PR
                    with rationale, review verdict and test output
   → ledger records every outcome; an issue is never retried forever
 ```
@@ -35,16 +35,16 @@ Stage one, **triage**, separately labels new issues and posts a reproduction-ori
 - **Rules are tuned for precision, not volume.** A literal `eval('1+1')`, a parameterised query, or a `password = "changeme"` placeholder does not fire. Covered: command injection (CWE-78), SQL injection (CWE-89), `eval`/`Function` dynamic code (CWE-95), weak hashes (CWE-327), disabled TLS verification (CWE-295), DOM-XSS sinks (CWE-79), and hard-coded credentials and keys (CWE-798: AWS, GitHub, Slack, private keys, generic secrets).
 - **Evidence, with secrets masked.** Every finding carries `file:line`, the matching line, and a CWE. Secret values are masked (`AKI***XE`) in the report, the SARIF and the MCP output, so scanning never re-leaks the secret.
 - **GitHub code scanning.** The `scan` workflow job uploads the SARIF with `github/codeql-action/upload-sarif`, so findings appear inline on the code and on PRs.
-- **Baseline and suppression.** Add a finding's fingerprint to `.steward-scanignore` to accept it, or put `steward-ignore` (or `nosec`) on the line.
+- **Baseline and suppression.** Add a finding's fingerprint to `.bulwark-scanignore` to accept it, or put `bulwark-ignore` (or `nosec`) on the line. Exclude whole paths with `scanExclude` in the config — Bulwark excludes its own rule catalog and demo, which contain attack patterns as data.
 - **CI gate.** The scan exits non-zero when a finding at or above `scanFailOn` (default `high`) is present. Set it to `off` to report without failing, or override per run with `--fail-on`.
 
 ```sh
-node src/run.mjs scan --sarif steward-scan.sarif --fail-on critical
+node src/run.mjs scan --sarif bulwark-scan.sarif --fail-on critical
 ```
 
 ## Use it from any MCP client
 
-`src/mcp.mjs` is a dependency-free MCP server (stdio). It gives any MCP client, such as Claude Code, Claude Desktop or your own agent, the steward's verification gates for one local checkout:
+`src/mcp.mjs` is a dependency-free MCP server (stdio). It gives any MCP client, such as Claude Code, Claude Desktop or your own agent, the bulwark's verification gates for one local checkout:
 
 | Tool | What it answers |
 | --- | --- |
@@ -57,9 +57,9 @@ node src/run.mjs scan --sarif steward-scan.sarif --fail-on critical
 ```json
 {
   "mcpServers": {
-    "repo-steward": {
+    "bulwark": {
       "command": "node",
-      "args": ["/path/to/repo-steward/src/mcp.mjs", "--repo-dir", "/path/to/your/checkout", "--test-command", "npm test"]
+      "args": ["/path/to/bulwark/src/mcp.mjs", "--repo-dir", "/path/to/your/checkout", "--test-command", "npm test"]
     }
   }
 }
@@ -71,14 +71,14 @@ The server needs no API key and no GitHub token. It never pushes or opens PRs. `
 
 | Rule | Where |
 | --- | --- |
-| Only allowlisted repos | `steward.config.json` → `targets`, `findTarget()` |
+| Only allowlisted repos | `bulwark.config.json` → `targets`, `findTarget()` |
 | Dry-run by default: nothing posted, pushed or opened | `dryRun` |
-| Kill switch: config or environment | `paused`, `STEWARD_PAUSE=1`, `isPaused()` |
+| Kill switch: config or environment | `paused`, `BULWARK_PAUSE=1`, `isPaused()` |
 | Model-call cap per run | `maxModelCallsPerRun`, `budgeted()` |
 | Attempts per issue, across runs | `maxAttemptsPerIssue`, `ledger.mjs` |
 | Daily cap on bot PRs | `maxPrsPerDay`, `botPrsToday()` |
 | Forbidden paths (`.github/`, secrets, credentials) | `forbiddenPaths`, checked on every diff |
-| Steward branches only, never the default branch | `isSafeBranch()` |
+| Bulwark branches only, never the default branch | `isSafeBranch()` |
 | Tests must pass before a PR opens | `applyAndTest()` |
 | Reviewer must explicitly approve; anything unparseable is a reject | `parseReviewReply()` |
 | Issue text is treated as untrusted data in every prompt | `FIX_SYSTEM`, `REVIEW_SYSTEM` |
@@ -88,13 +88,13 @@ The server needs no API key and no GitHub token. It never pushes or opens PRs. `
 ## Commands
 
 ```sh
-npm test                                 # 64 tests, no network; agent, scan and MCP tests use real git repos
+npm test                                 # 67 tests, no network; agent, scan and MCP tests use real git repos
 node src/run.mjs scan                     # static security scan; writes SARIF, exits non-zero on the gate
 node src/mcp.mjs --repo-dir . --test-command "npm test"   # MCP server over stdio
 node src/run.mjs triage                  # classify and comment on new issues
 node src/run.mjs fix                     # repair labelled bugs, open draft PRs
 node src/run.mjs propose --target o/r --diff fix.diff --title "..." \
-  --branch steward/x --repo-dir ../checkout   # gate and test a patch you wrote
+  --branch bulwark/x --repo-dir ../checkout   # gate and test a patch you wrote
 ```
 
 Every step prints one JSON line. In Actions, a markdown summary of outcomes goes to the job summary page.
@@ -103,18 +103,18 @@ Every step prints one JSON line. In Actions, a markdown summary of outcomes goes
 
 | Variable | Purpose |
 | --- | --- |
-| `STEWARD_TOKEN` (secret) | GitHub token with contents, issues and pull-requests write on the targets |
+| `BULWARK_TOKEN` (secret) | GitHub token with contents, issues and pull-requests write on the targets |
 | `ANTHROPIC_API_KEY` (secret) | Model access for triage, patches and review |
-| `STEWARD_MODEL` (variable) | Model to use; kept out of the code on purpose |
-| `STEWARD_PAUSE` (variable) | Set to `1` to stop all runs |
+| `BULWARK_MODEL` (variable) | Model to use; kept out of the code on purpose |
+| `BULWARK_PAUSE` (variable) | Set to `1` to stop all runs |
 
 ## Turning it on
 
 1. Leave `dryRun` as `true` and run the workflow manually. Read the summary: it shows what would be proposed, the attempts used and the review verdicts.
-2. Label one low-risk issue with `steward:bug`, dry-run it, and check the diff it would have proposed.
+2. Label one low-risk issue with `bulwark:bug`, dry-run it, and check the diff it would have proposed.
 3. Set `dryRun` to `false` only after several dry runs look right.
 
-The workflow runs triage and fix every six hours. Its manual run lets you pick the stage. The attempt ledger is uploaded as a run artifact; keep it, because it is what stops the steward from retrying an issue forever.
+The workflow runs triage and fix every six hours. Its manual run lets you pick the stage. The attempt ledger is uploaded as a run artifact; keep it, because it is what stops the bulwark from retrying an issue forever.
 
 ## Limits, stated plainly
 

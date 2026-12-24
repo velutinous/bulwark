@@ -22,7 +22,7 @@ export async function listTrackedFiles(dir, exec = run) {
 
 export function branchName(number, title) {
   const slug = (title ?? 'fix').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'fix';
-  return `steward/issue-${number}-${slug}`;
+  return `bulwark/issue-${number}-${slug}`;
 }
 
 export async function commitAndPush({ dir, branch, message, token, authorName, authorEmail, exec = run }) {

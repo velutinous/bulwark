@@ -13,7 +13,7 @@ const base = {
   forbiddenPaths: ['.github/'],
   botPrsToday: 0,
   maxPrsPerDay: 2,
-  branch: 'steward/test',
+  branch: 'bulwark/test',
   defaultBranch: 'main',
 };
 
@@ -28,7 +28,7 @@ test('refuses before touching the repo when policy fails', async () => {
 test('applies the patch and reports success when tests pass', async () => {
   const calls = [];
   const exec = async (cmd, args) => { calls.push([cmd, ...args].join(' ')); return { stdout: 'ok', stderr: '' }; };
-  const dir = await mkdtemp(join(tmpdir(), 'steward-test-'));
+  const dir = await mkdtemp(join(tmpdir(), 'bulwark-test-'));
   const result = await verifyProposal({ ...base, repoDir: dir, exec });
   assert.equal(result.ok, true);
   assert.ok(calls.some((c) => c.startsWith('git apply --check')));
@@ -42,7 +42,7 @@ test('reverts the working tree when tests fail', async () => {
     if (cmd === 'node') throw Object.assign(new Error('fail'), { stdout: '', stderr: 'not ok' });
     return { stdout: '', stderr: '' };
   };
-  const dir = await mkdtemp(join(tmpdir(), 'steward-test-'));
+  const dir = await mkdtemp(join(tmpdir(), 'bulwark-test-'));
   const result = await verifyProposal({ ...base, repoDir: dir, exec });
   assert.equal(result.ok, false);
   assert.ok(calls.includes('git checkout -- .'));

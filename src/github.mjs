@@ -43,11 +43,11 @@ export class GitHub {
     return (await this.request('GET', `/repos/${owner}/${repo}`)).default_branch;
   }
 
-  // Count steward-authored PRs opened since midnight UTC.
+  // Count bulwark-authored PRs opened since midnight UTC.
   async botPrsToday(owner, repo, now = new Date()) {
     const prs = await this.request('GET', `/repos/${owner}/${repo}/pulls?state=all&per_page=100`);
     const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    return prs.filter((p) => p.head.ref.startsWith('steward/') && Date.parse(p.created_at) >= start).length;
+    return prs.filter((p) => p.head.ref.startsWith('bulwark/') && Date.parse(p.created_at) >= start).length;
   }
 
   async createDraftPr(owner, repo, { title, head, base, body }) {

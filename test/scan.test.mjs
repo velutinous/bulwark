@@ -59,7 +59,7 @@ test('hard-coded credential rule rejects placeholders', () => {
 });
 
 test('an inline suppression comment silences a line', () => {
-  const line = `${S('execSync', '(`rm ${x}`)')} // ${S('steward', '-ignore')}`;
+  const line = `${S('execSync', '(`rm ${x}`)')} // ${S('bulwark', '-ignore')}`;
   assert.deepEqual(scanText('a.js', line), []);
 });
 
@@ -93,11 +93,11 @@ test('scanRepo walks tracked files, excludes vendored code, and gates by severit
   await rm(dir, { recursive: true, force: true });
 });
 
-test('a .steward-scanignore baseline suppresses an accepted finding', async () => {
+test('a .bulwark-scanignore baseline suppresses an accepted finding', async () => {
   const dir = await makeRepo();
   const first = await scanRepo({ repoDir: dir });
   const fp = first.findings.find((f) => f.file === 'app.js').fingerprint;
-  await writeFile(join(dir, '.steward-scanignore'), `# accepted\n${fp}\n`);
+  await writeFile(join(dir, '.bulwark-scanignore'), `# accepted\n${fp}\n`);
   const second = await scanRepo({ repoDir: dir });
   assert.ok(!second.findings.some((f) => f.file === 'app.js'));
   assert.equal(second.suppressed, 1);
@@ -109,7 +109,7 @@ test('toSarif produces a valid-shaped 2.1.0 document with rules and results', ()
   const sarif = toSarif(findings, { repoUri: 'file:///repo' });
   assert.equal(sarif.version, '2.1.0');
   const runNode = sarif.runs[0];
-  assert.equal(runNode.tool.driver.name, 'repo-steward');
+  assert.equal(runNode.tool.driver.name, 'bulwark');
   assert.ok(runNode.tool.driver.rules.some((r) => r.id === 'secret/aws-access-key'));
   assert.equal(runNode.results[0].level, 'error');
   assert.equal(runNode.results[0].locations[0].physicalLocation.region.startLine, 1);

@@ -1,9 +1,9 @@
 {
-  "name": "repo-steward",
+  "name": "bulwark",
   "version": "0.4.0",
   "bin": {
-    "repo-steward": "src/run.mjs",
-    "repo-steward-mcp": "src/mcp.mjs"
+    "bulwark": "src/run.mjs",
+    "bulwark-mcp": "src/mcp.mjs"
   },
   "private": true,
   "description": "Triages issues and proposes gated, test-verified draft PRs across allowlisted repositories.",
@@ -13,8 +13,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "triage": "node src/run.mjs triage --config steward.config.json",
-    "scan": "node src/run.mjs scan --config steward.config.json"
+    "triage": "node src/run.mjs triage --config bulwark.config.json",
+    "scan": "node src/run.mjs scan --config bulwark.config.json"
   },
   "license": "UNLICENSED"
 }

@@ -9,7 +9,7 @@ const run = promisify(execFile);
 // Applies a diff to a checkout and runs the test command. On failure the
 // working tree is restored. On success the change is left applied.
 export async function applyAndTest({ repoDir, diff, testCommand, exec = run, timeoutMs = 5 * 60 * 1000 }) {
-  const patchFile = join(repoDir, '.steward-proposal.diff');
+  const patchFile = join(repoDir, '.bulwark-proposal.diff');
   await writeFile(patchFile, diff);
   try {
     try {

@@ -15,11 +15,11 @@ test('forbiddenHits catches workflow files and secrets', () => {
   assert.deepEqual(forbiddenHits(['src/app.js'], FORBIDDEN), []);
 });
 
-test('isSafeBranch refuses the default branch and non-steward names', () => {
+test('isSafeBranch refuses the default branch and non-bulwark names', () => {
   assert.equal(isSafeBranch('main', 'main'), false);
   assert.equal(isSafeBranch('feature/x', 'main'), false);
-  assert.equal(isSafeBranch('steward/fix-typo', 'main'), true);
-  assert.equal(isSafeBranch('steward/../main', 'main'), false);
+  assert.equal(isSafeBranch('bulwark/fix-typo', 'main'), true);
+  assert.equal(isSafeBranch('bulwark/../main', 'main'), false);
 });
 
 test('checkProposal collects every refusal reason', () => {
@@ -34,13 +34,13 @@ test('checkProposal collects every refusal reason', () => {
   assert.equal(reasons.length, 3);
 });
 
-test('checkProposal allows a clean, in-budget, steward branch', () => {
+test('checkProposal allows a clean, in-budget, bulwark branch', () => {
   const reasons = checkProposal({
     paths: ['src/app.js'],
     forbiddenPaths: FORBIDDEN,
     botPrsToday: 0,
     maxPrsPerDay: 2,
-    branch: 'steward/fix-typo',
+    branch: 'bulwark/fix-typo',
     defaultBranch: 'main',
   });
   assert.deepEqual(reasons, []);

@@ -1,4 +1,4 @@
-// Append-only JSON-lines record of every attempt, so the steward remembers
+// Append-only JSON-lines record of every attempt, so the bulwark remembers
 // what it already tried and stops retrying an issue forever.
 import { readFile, appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';

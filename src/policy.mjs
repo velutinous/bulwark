@@ -24,15 +24,15 @@ export function withinDailyBudget(botPrsToday, maxPrsPerDay) {
   return botPrsToday < maxPrsPerDay;
 }
 
-// The steward never writes to the default branch. Every change goes on a
-// steward/* branch as a draft PR that a human has to merge.
+// The bulwark never writes to the default branch. Every change goes on a
+// bulwark/* branch as a draft PR that a human has to merge.
 export function isSafeBranch(branch, defaultBranch) {
-  return branch !== defaultBranch && /^steward\/[a-z0-9][a-z0-9._-]*$/.test(branch);
+  return branch !== defaultBranch && /^bulwark\/[a-z0-9][a-z0-9._-]*$/.test(branch);
 }
 
 // Kill switch: either the config file or the environment can pause everything.
 export function isPaused(config, env = {}) {
-  return config.paused === true || env.STEWARD_PAUSE === '1';
+  return config.paused === true || env.BULWARK_PAUSE === '1';
 }
 
 // Thrown when a per-run cost cap is reached. The run stops cleanly.
@@ -60,6 +60,6 @@ export function checkProposal({ paths, forbiddenPaths, botPrsToday, maxPrsPerDay
   const hits = forbiddenHits(paths, forbiddenPaths);
   if (hits.length) reasons.push(`touches forbidden paths: ${hits.join(', ')}`);
   if (!withinDailyBudget(botPrsToday, maxPrsPerDay)) reasons.push(`daily PR budget of ${maxPrsPerDay} reached`);
-  if (!isSafeBranch(branch, defaultBranch)) reasons.push(`branch "${branch}" is not a steward/* branch`);
+  if (!isSafeBranch(branch, defaultBranch)) reasons.push(`branch "${branch}" is not a bulwark/* branch`);
   return reasons;
 }

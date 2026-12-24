@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
-// Loads and validates steward.config.json. Throws on anything that could
-// make the steward act outside its declared scope.
+// Loads and validates bulwark.config.json. Throws on anything that could
+// make the bulwark act outside its declared scope.
 export async function loadConfig(path) {
   const config = JSON.parse(await readFile(path, 'utf8'));
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Usage:
-//   node src/run.mjs triage [--config steward.config.json]
-//   node src/run.mjs fix    [--config steward.config.json]
-//   node src/run.mjs propose --target owner/repo --diff file.diff --title "..." --branch steward/x --repo-dir dir
+//   node src/run.mjs triage [--config bulwark.config.json]
+//   node src/run.mjs fix    [--config bulwark.config.json]
+//   node src/run.mjs propose --target owner/repo --diff file.diff --title "..." --branch bulwark/x --repo-dir dir
 // Every step prints one JSON line so the Actions log is an audit trail.
 import { readFile, appendFile, rm } from 'node:fs/promises';
 const readFileFs = readFile;
@@ -34,7 +34,7 @@ function parseArgs(argv) {
 }
 
 function modelFn(env) {
-  return ({ system, user }) => callModel({ apiKey: env.ANTHROPIC_API_KEY, model: env.STEWARD_MODEL, system, user, maxTokens: 4000 });
+  return ({ system, user }) => callModel({ apiKey: env.ANTHROPIC_API_KEY, model: env.BULWARK_MODEL, system, user, maxTokens: 4000 });
 }
 
 async function triage(config, gh, env) {
@@ -54,7 +54,7 @@ async function triage(config, gh, env) {
         continue;
       }
       await gh.comment(owner, repo, issue.number, body);
-      await gh.addLabels(owner, repo, issue.number, ['steward:triaged', `steward:${triage.category}`]);
+      await gh.addLabels(owner, repo, issue.number, ['bulwark:triaged', `bulwark:${triage.category}`]);
       log('triage.posted', { repo: `${owner}/${repo}`, issue: issue.number, category: triage.category });
     }
   }
@@ -71,7 +71,7 @@ async function fix(config, gh, env, ledger) {
   const modelCap = config.maxModelCallsPerRun;
   const callModelBudgeted = budgeted(modelFn(env), modelCap, (n) => (modelCalls = n));
   const agentModelBudgeted = budgeted(
-    ({ system, messages, tools }) => callModelWithTools({ apiKey: env.ANTHROPIC_API_KEY, model: env.STEWARD_MODEL, system, messages, tools }),
+    ({ system, messages, tools }) => callModelWithTools({ apiKey: env.ANTHROPIC_API_KEY, model: env.BULWARK_MODEL, system, messages, tools }),
     modelCap,
     (n) => (modelCalls = n),
   );
@@ -85,7 +85,7 @@ async function fix(config, gh, env, ledger) {
   };
 
   if (isPaused(config, env)) {
-    log('run.paused', { reason: 'config.paused or STEWARD_PAUSE is set' });
+    log('run.paused', { reason: 'config.paused or BULWARK_PAUSE is set' });
     results.push({ repo: 'all', number: '-', status: 'paused', detail: 'kill switch is on' });
     return finish();
   }
@@ -103,8 +103,8 @@ async function fix(config, gh, env, ledger) {
       const defaultBranch = await gh.defaultBranch(owner, repo);
       const candidates = (await gh.openIssues(owner, repo, config.maxIssuesPerRun * 3)).filter((issue) => {
         const labels = labelNames(issue);
-        const wanted = config.fixCategories.some((c) => labels.includes(`steward:${c}`));
-        return wanted && !labels.includes('steward:proposed') && !ledger.isProposed(repoName, issue.number)
+        const wanted = config.fixCategories.some((c) => labels.includes(`bulwark:${c}`));
+        return wanted && !labels.includes('bulwark:proposed') && !ledger.isProposed(repoName, issue.number)
           && ledger.attemptsFor(repoName, issue.number) < config.maxAttemptsPerIssue;
       }).slice(0, config.maxIssuesPerRun);
 
@@ -166,8 +166,8 @@ async function fix(config, gh, env, ledger) {
             base: defaultBranch,
             body: renderPrBody({ issue, rationale: outcome.rationale, review: outcome.review, attempts: outcome.attempts, testOutput: outcome.testOutput, files: outcome.files, reproduction: outcome.reproduction }),
           });
-          await gh.comment(owner, repo, issue.number, `Steward opened a draft PR for review: ${pr.html_url}`);
-          await gh.addLabels(owner, repo, issue.number, ['steward:proposed']);
+          await gh.comment(owner, repo, issue.number, `Bulwark opened a draft PR for review: ${pr.html_url}`);
+          await gh.addLabels(owner, repo, issue.number, ['bulwark:proposed']);
           prsOpened += 1;
           await ledger.record({ repo: repoName, number: issue.number, status: 'proposed', attempts: outcome.attempts, pr: pr.html_url });
           results.push({ repo: repoName, number: issue.number, status: 'pr_opened', attempts: outcome.attempts, detail: pr.html_url });
@@ -217,7 +217,7 @@ async function propose(config, gh, flags) {
     title: flags.title,
     head: flags.branch,
     base: defaultBranch,
-    body: '**Steward proposal** (automated). Tests passed locally before this PR was opened. A maintainer must review and merge.',
+    body: '**Bulwark proposal** (automated). Tests passed locally before this PR was opened. A maintainer must review and merge.',
   });
   log('propose.opened', { target: flags.target, url: pr.html_url });
 }
@@ -231,7 +231,7 @@ async function scan(config, flags, env) {
   }
   const report = renderScanReport(result);
   if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, report);
-  const sarifPath = flags.sarif ?? 'steward-scan.sarif';
+  const sarifPath = flags.sarif ?? 'bulwark-scan.sarif';
   await writeFile(sarifPath, JSON.stringify(toSarif(result.findings), null, 2));
   log('scan.done', { files: result.filesScanned, findings: result.findings.length, suppressed: result.suppressed, sarif: sarifPath });
 
@@ -244,7 +244,7 @@ async function scan(config, flags, env) {
 
 async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
-  const config = await loadConfig(flags.config ?? 'steward.config.json');
+  const config = await loadConfig(flags.config ?? 'bulwark.config.json');
   const gh = () => new GitHub({ token: process.env.GITHUB_TOKEN });
   if (command === 'scan') return scan(config, flags, process.env);
   if (command === 'triage') {

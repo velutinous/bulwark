@@ -1,4 +1,4 @@
-// Browser port of repo-steward's static scanner (mirrors src/scan/rules.mjs and
+// Browser port of bulwark's static scanner (mirrors src/scan/rules.mjs and
 // the scanText loop in src/scan/scanner.mjs). Pure ES module, no Node APIs, so it
 // runs in the browser for the demo and in Node for the demo's self-check.
 
@@ -68,7 +68,7 @@ export const RULES = [
 export const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low'];
 const rank = (s) => SEVERITY_ORDER.indexOf(s);
 const extname = (p) => { const i = p.lastIndexOf('.'); return i < 0 ? '' : p.slice(i); };
-const SUPPRESS = /\b(steward-ignore|nosec)\b/;
+const SUPPRESS = /\b(bulwark-ignore|nosec)\b/;
 
 function mask(token) {
   const t = String(token);

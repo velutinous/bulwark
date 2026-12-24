@@ -3,7 +3,7 @@ export function renderScanReport({ findings, filesScanned, suppressed, rulesCoun
   const order = ['critical', 'high', 'medium', 'low'];
   const counts = findings.reduce((a, f) => ({ ...a, [f.severity]: (a[f.severity] ?? 0) + 1 }), {});
   const lines = [
-    '# repo-steward security scan',
+    '# bulwark security scan',
     '',
     `Scanned ${filesScanned} files with ${rulesCount} rules.`,
     `Findings: ${findings.length}${suppressed ? ` (${suppressed} suppressed by baseline)` : ''} — ${order.map((s) => `${counts[s] ?? 0} ${s}`).join(', ')}.`,
@@ -17,7 +17,7 @@ export function renderScanReport({ findings, filesScanned, suppressed, rulesCoun
     const ev = f.snippet.replace(/\|/g, '\\|').slice(0, 120);
     lines.push(`| ${f.severity} | \`${f.ruleId}\`${f.cwe ? ` (${f.cwe})` : ''} | \`${f.file}:${f.line}\` | \`${ev}\` |`);
   }
-  lines.push('', 'Each finding is anchored to the line that proves it. Suppress an accepted finding by adding its fingerprint to `.steward-scanignore`, or add `steward-ignore` to the line.');
+  lines.push('', 'Each finding is anchored to the line that proves it. Suppress an accepted finding by adding its fingerprint to `.bulwark-scanignore`, or add `bulwark-ignore` to the line.');
   return lines.join('\n') + '\n';
 }
 
@@ -25,7 +25,7 @@ export function renderScanReport({ findings, filesScanned, suppressed, rulesCoun
 export function renderSummary({ startedAt, dryRun, results, modelCalls, maxModelCalls }) {
   const counts = results.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
   const lines = [
-    '# repo-steward run',
+    '# bulwark run',
     '',
     `- Started: ${startedAt}`,
     `- Mode: ${dryRun ? 'dry-run (nothing posted or pushed)' : 'live'}`,
@@ -46,7 +46,7 @@ export function renderPrBody({ issue, rationale, review, attempts, testOutput, f
   return [
     `Closes #${issue.number}`,
     '',
-    '**Steward proposal** (automated). A maintainer must review and merge.',
+    '**Bulwark proposal** (automated). A maintainer must review and merge.',
     '',
     `**Why:** ${rationale || 'see diff'}`,
     '',

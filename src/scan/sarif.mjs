@@ -22,8 +22,8 @@ export function toSarif(findings, { repoUri } = {}) {
     runs: [{
       tool: {
         driver: {
-          name: 'repo-steward',
-          informationUri: 'https://github.com/velutinous/repo-steward',
+          name: 'bulwark',
+          informationUri: 'https://github.com/velutinous/bulwark',
           version: '0.4.0',
           rules,
         },
@@ -33,7 +33,7 @@ export function toSarif(findings, { repoUri } = {}) {
         ruleId: f.ruleId,
         level: LEVEL[f.severity] ?? 'warning',
         message: { text: `${f.title}. ${f.description}` },
-        partialFingerprints: { stewardFingerprint: f.fingerprint },
+        partialFingerprints: { bulwarkFingerprint: f.fingerprint },
         locations: [{
           physicalLocation: {
             artifactLocation: { uri: f.file, uriBaseId: 'SRCROOT' },

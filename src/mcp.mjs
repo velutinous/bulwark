@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// MCP server (stdio, JSON-RPC 2.0, no dependencies). It exposes the steward's
+// MCP server (stdio, JSON-RPC 2.0, no dependencies). It exposes the bulwark's
 // verification gates for one local checkout, so any MCP client can ask:
 // "is this patch safe and green?" and "does this test really reproduce the bug?".
 // It never pushes, never opens PRs, and always restores the checkout.
@@ -123,7 +123,7 @@ export function createServer({ repoDir, testCommand, forbiddenPaths = DEFAULT_FO
         return reply({
           protocolVersion: SUPPORTED_PROTOCOLS.includes(asked) ? asked : SUPPORTED_PROTOCOLS[0],
           capabilities: { tools: {} },
-          serverInfo: { name: 'repo-steward', version: '0.3.0' },
+          serverInfo: { name: 'bulwark', version: '0.3.0' },
         });
       }
       case 'ping':

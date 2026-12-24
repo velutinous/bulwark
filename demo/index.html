@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>repo-steward · security scan demo</title>
+<title>Bulwark · security scan demo</title>
 <style>
   :root {
     --bg: #0d1117; --panel: #161b22; --border: #30363d; --fg: #e6edf3; --muted: #8b949e;
@@ -60,10 +60,10 @@
 </head>
 <body>
 <header>
-  <h1><b>repo-steward</b> · security scan</h1>
+  <h1><b>Bulwark</b> · security scan</h1>
   <p class="sub">The same static scanner that runs in CI, running entirely in your browser — nothing is uploaded.
   Paste code, pick a filename, and see findings anchored to the line that proves them, with secrets masked.
-  <a href="https://github.com/velutinous/repo-steward">Source &amp; CLI →</a></p>
+  <a href="https://github.com/velutinous/bulwark">Source &amp; CLI →</a></p>
 </header>
 
 <main>
@@ -94,7 +94,7 @@
 <footer>
   High precision by design: a literal <code>eval('1+1')</code>, a parameterised query, or a
   <code>password = "changeme"</code> placeholder does not fire. Silence a line with
-  <code>steward-ignore</code>. In CI, findings are written as SARIF to the GitHub Security tab.
+  <code>bulwark-ignore</code>. In CI, findings are written as SARIF to the GitHub Security tab.
 </footer>
 
 <script type="module">

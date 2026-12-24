@@ -48,7 +48,7 @@ export function parseTriageReply(text) {
 
 export function renderComment(triage) {
   const lines = [
-    '**Steward triage** (automated, a maintainer will review)',
+    '**Bulwark triage** (automated, a maintainer will review)',
     '',
     `- Category: \`${triage.category}\``,
     triage.summary ? `- Summary: ${triage.summary}` : null,
