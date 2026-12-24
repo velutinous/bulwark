@@ -69,7 +69,7 @@
 <header>
   <h1><b>Bulwark</b> · security scan</h1>
   <p class="sub">The same static scanner that runs in CI, running entirely in your browser — nothing is uploaded.
-  Paste code or scan a whole public GitHub repo, and see findings anchored to the line that proves them, with secrets masked.
+  Paste code, scan a whole public GitHub repo, or point it at a live website, and see findings anchored to the line that proves them, with secrets masked.
   <a href="https://github.com/velutinous/bulwark">Source &amp; CLI →</a></p>
 </header>
 
@@ -79,6 +79,7 @@
       <div class="modes" id="modes">
         <button data-mode="paste" class="on">Paste code</button>
         <button data-mode="repo">Scan a GitHub repo</button>
+        <button data-mode="web">Scan a website</button>
       </div>
     </div>
     <div class="bar" id="pasteBar">
@@ -97,6 +98,15 @@
       <input id="branch" placeholder="branch (optional)" style="max-width:140px" spellcheck="false" />
       <button id="scanBtn">Scan</button>
       <span class="loc" id="repoStatus"></span>
+    </div>
+    <div class="bar" id="webBar" style="display:none">
+      <input id="url" placeholder="example.com or https://example.com" spellcheck="false" />
+      <button id="webScanBtn">Scan</button>
+      <span class="loc" id="webStatus"></span>
+    </div>
+    <div id="webNote" style="display:none; padding: 6px 2px; color: var(--muted); font-size: 12px; line-height: 1.5;">
+      Browsers can't fetch other sites directly, so this goes through a public CORS relay — best-effort, and the URL passes through a third party.
+      It reads the page's HTML and scripts for leaked secrets and dangerous sinks (eval, Function, disabled TLS). Only scan sites you own or are authorized to test.
     </div>
     <textarea id="code" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
   </section>
@@ -119,6 +129,7 @@
 <script type="module">
 import { scanText, countBySeverity, SEVERITY_ORDER } from './scanner.browser.js';
 import { parseRepo, scanGitHubRepo } from './github-scan.js';
+import { scanWebsite, normalizeUrl } from './web-scan.js';
 
 const S = (...p) => p.join(''); // keep sample tokens out of the page source
 const SAMPLES = {
@@ -224,13 +235,21 @@ Object.keys(SAMPLES).forEach((name, i) => {
 $('code').addEventListener('input', renderPaste);
 $('file').addEventListener('change', renderPaste);
 
+const PROMPTS = {
+  repo: 'Enter a public GitHub repo and press Scan. Everything runs in your browser.',
+  web: 'Enter a website URL and press Scan. The page and its scripts are checked for leaked secrets and dangerous sinks.',
+};
 function setMode(mode) {
   for (const b of document.querySelectorAll('#modes button')) b.classList.toggle('on', b.dataset.mode === mode);
   $('pasteBar').style.display = mode === 'paste' ? '' : 'none';
   $('code').style.display = mode === 'paste' ? '' : 'none';
   $('repoBar').style.display = mode === 'repo' ? '' : 'none';
-  if (mode === 'paste') renderPaste();
-  else { $('meta').textContent = ''; $('counts').innerHTML = ''; $('list').innerHTML = '<div class="clean" style="color:var(--muted)">Enter a public GitHub repo and press Scan. Everything runs in your browser.</div>'; }
+  $('webBar').style.display = mode === 'web' ? '' : 'none';
+  $('webNote').style.display = mode === 'web' ? '' : 'none';
+  if (mode === 'paste') { renderPaste(); return; }
+  $('meta').textContent = '';
+  $('counts').innerHTML = '';
+  $('list').innerHTML = `<div class="clean" style="color:var(--muted)">${PROMPTS[mode]}</div>`;
 }
 for (const b of document.querySelectorAll('#modes button')) b.onclick = () => setMode(b.dataset.mode);
 
@@ -262,6 +281,39 @@ async function scanRepo() {
 }
 $('scanBtn').addEventListener('click', scanRepo);
 $('repo').addEventListener('keydown', (e) => { if (e.key === 'Enter') scanRepo(); });
+
+// Website scanning goes through a public CORS relay, since a browser cannot
+// fetch arbitrary cross-origin pages itself. Best-effort by nature.
+const RELAY = 'https://api.allorigins.win/raw?url=';
+const relayFetch = (u) => fetch(RELAY + encodeURIComponent(u));
+
+async function scanSite() {
+  let href;
+  try { href = normalizeUrl($('url').value); } catch (e) { $('webStatus').textContent = e.message; return; }
+  const btn = $('webScanBtn');
+  btn.disabled = true;
+  $('webStatus').textContent = 'fetching…';
+  $('list').innerHTML = '';
+  $('counts').innerHTML = '';
+  try {
+    const r = await scanWebsite({
+      url: href, fetchImpl: relayFetch,
+      onProgress: ({ done, total }) => { $('webStatus').textContent = `scanning ${done}/${total}…`; },
+    });
+    $('webStatus').textContent = '';
+    const label = `${r.findings.length} finding${r.findings.length === 1 ? '' : 's'} · ${r.inlineScripts} inline + ${r.scriptsScanned} linked script${r.scriptsScanned === 1 ? '' : 's'} on ${r.url}${r.truncated ? ` (first ${r.scriptsScanned} of ${r.scriptsFound})` : ''}`;
+    renderFindings(r.findings, label);
+  } catch (e) {
+    $('webStatus').textContent = '';
+    $('meta').textContent = '';
+    $('counts').innerHTML = '';
+    $('list').innerHTML = `<div class="clean" style="color:var(--crit)">${esc(e.message)}<br><span style="color:var(--muted);font-size:12px">The public relay may be down or the site blocked it — browser website scanning is best-effort.</span></div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('webScanBtn').addEventListener('click', scanSite);
+$('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') scanSite(); });
 </script>
 </body>
 </html>

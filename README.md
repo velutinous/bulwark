@@ -88,7 +88,7 @@ The server needs no API key and no GitHub token. It never pushes or opens PRs. `
 ## Commands
 
 ```sh
-npm test                                 # 73 tests, no network; agent, scan and MCP tests use real git repos
+npm test                                 # 79 tests, no network; agent, scan and MCP tests use real git repos
 node src/run.mjs scan                     # static security scan; writes SARIF, exits non-zero on the gate
 node src/mcp.mjs --repo-dir . --test-command "npm test"   # MCP server over stdio
 node src/run.mjs triage                  # classify and comment on new issues

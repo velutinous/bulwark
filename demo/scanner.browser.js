@@ -75,13 +75,38 @@ function mask(token) {
   return t.length <= 8 ? '***' : `${t.slice(0, 3)}***${t.slice(-2)}`;
 }
 
-// Mirrors scanText in src/scan/scanner.mjs.
-export function scanText(file, text) {
+// Masks every secret value found anywhere in `text`, by any secret rule, so a
+// snippet can never leak a token that a different rule happened to match first.
+function maskSecrets(text) {
+  const values = new Set();
+  for (const rule of RULES) {
+    if (!rule.secret) continue;
+    for (const pattern of rule.patterns) {
+      const re = new RegExp(pattern.source, pattern.flags); // clone: never touch the shared regex's lastIndex
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const value = rule.captureGroup ? m[rule.captureGroup] : m[0];
+        if (m.index === re.lastIndex) re.lastIndex++;
+        if (rule.reject && rule.reject(value)) continue;
+        if (value) values.add(value);
+      }
+    }
+  }
+  let out = text;
+  for (const v of values) out = out.replaceAll(v, mask(v));
+  return out;
+}
+
+// Mirrors scanText in src/scan/scanner.mjs. opts.ruleIds, if given, restricts
+// to that subset of rules (used by website scanning).
+export function scanText(file, text, opts = {}) {
+  const only = opts.ruleIds ? new Set(opts.ruleIds) : null;
   const ext = extname(file);
   const lines = text.split('\n');
   const findings = [];
   const seen = new Set();
   for (const rule of RULES) {
+    if (only && !only.has(rule.id)) continue;
     if (rule.langs && !rule.langs.includes(ext)) continue;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -93,9 +118,7 @@ export function scanText(file, text) {
           const value = rule.captureGroup ? m[rule.captureGroup] : m[0];
           if (m.index === pattern.lastIndex) pattern.lastIndex++;
           if (rule.reject && rule.reject(value)) continue;
-          let snippet = line.trim();
-          if (rule.secret) snippet = line.replaceAll(value, mask(value)).trim();
-          snippet = snippet.slice(0, 200);
+          const snippet = maskSecrets(line).trim().slice(0, 200);
           const key = `${rule.id}:${i + 1}:${m.index}`;
           if (seen.has(key)) continue;
           seen.add(key);

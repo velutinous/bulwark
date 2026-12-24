@@ -28,6 +28,28 @@ function mask(token) {
   return `${t.slice(0, 3)}***${t.slice(-2)}`;
 }
 
+// Masks every secret value found anywhere in `text`, by any secret rule, so a
+// snippet never leaks a token that a different rule matched on the same line.
+function maskSecrets(text) {
+  const values = new Set();
+  for (const rule of RULES) {
+    if (!rule.secret) continue;
+    for (const pattern of rule.patterns) {
+      const re = new RegExp(pattern.source, pattern.flags); // clone: never touch the shared regex's lastIndex
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const value = rule.captureGroup ? m[rule.captureGroup] : m[0];
+        if (m.index === re.lastIndex) re.lastIndex++;
+        if (rule.reject && rule.reject(value)) continue;
+        if (value) values.add(value);
+      }
+    }
+  }
+  let out = text;
+  for (const v of values) out = out.replaceAll(v, mask(v));
+  return out;
+}
+
 export function fingerprint(ruleId, file, snippet) {
   return createHash('sha256').update(`${ruleId}\u0000${file}\u0000${snippet}`).digest('hex').slice(0, 16);
 }
@@ -51,12 +73,7 @@ export function scanText(file, text) {
           const value = rule.captureGroup ? m[rule.captureGroup] : m[0];
           if (m.index === pattern.lastIndex) pattern.lastIndex++; // guard against zero-width loops
           if (rule.reject && rule.reject(value)) continue;
-          let snippet = line.trim();
-          if (rule.secret) {
-            const token = rule.captureGroup ? m[rule.captureGroup] : m[0];
-            snippet = line.replaceAll(token, mask(token)).trim();
-          }
-          snippet = snippet.slice(0, 200);
+          const snippet = maskSecrets(line).trim().slice(0, 200);
           const key = `${rule.id}:${i + 1}:${m.index}`;
           if (seen.has(key)) continue;
           seen.add(key);
